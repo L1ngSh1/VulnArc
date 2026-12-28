@@ -67,6 +67,23 @@ than a fixed 100-column cap. An explicit `--width 90` sets a narrower reading wi
 Paragraphs have an extra blank row, sections have breathing room, and the source/body
 panels are separated. Code, table rows and tight list items do not get internal blank rows.
 
+The layout does not drop content. Whatever Markdown would hide, or the page cannot fit,
+is shown as source text:
+
+- HTML tags, comments, `<!DOCTYPE …>` and placeholders such as `<token>` appear as written;
+  they are never interpreted or executed. A `.html`/`.htm` report is shown entirely as source.
+- Link definitions such as `[1]: https://…` are kept. Images appear as "alt text (path)",
+  and link/image titles are included.
+- A table with a row that has more cells than its header, or with too many columns for the
+  current width, is shown whole as a source code block.
+- When the first line of a fenced block is not a language name (for example a request line
+  written right after ```` ``` ````), it is shown above the block.
+- If lists or quotes are nested too deeply, the whole report is shown as source and the
+  body title says so.
+- Embedded base64 images are replaced by their type and length, with a pointer to `--raw`.
+
+The header states that this is a layout view and that `--raw` gives the complete original.
+
 ```bash
 vulnarc va read VA-2026-0001 --pretty --workspace "$WS"
 vulnarc va read VA-2026-0001 --pretty --width 90 --workspace "$WS"
@@ -81,8 +98,8 @@ with `--report translation`; this does not infer a language or create a translat
 mutually exclusive. Pipes retain raw output by default; source details remain on stderr.
 Links are displayed as text, with terminal hyperlinks disabled. No pager or browser is started.
 A new invocation measures the current terminal dimensions; existing scrollback is not a live TUI.
-Rich is declared directly for this view; it was already present through Typer, and the
-locked runtime package set/versions have not changed.
+This view depends directly on Rich and on its parser, markdown-it-py. Rich must be 14.1 or
+newer; earlier versions crop the end of long code lines.
 
 Exit status: success 0; missing case, invalid metadata or material/text failure 1;
 invalid options, conflicting/out-of-range numbers or ambiguous selection 2. `materials`

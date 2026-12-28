@@ -38,10 +38,13 @@ VA and RPT counts are distinct; neither changes research validation/rejection de
 这些命令不写快照、不创建副本、不新增 history；`register/check` 继续使用原严格校验。
 `va read` 在终端按窗口宽度排版并增加段落/章节留白；指定窄宽度时居中。
 管道或 `--raw` 保持完整原文；`--pretty` 可强制版面，不向原件写入空行。
+排版视图不得静默丢内容：HTML、链接定义、图片路径、超出表头的单元格等按原文显示。
 信息与来源走 stderr，正文走 stdout；切换已登记翻译仍使用 `--report translation`，不自动翻译。
 `va read` reads registered primary/translation reports; `va materials` checks each original.
 `show` is an unverified metadata overview, not a registration receipt or integrity verdict.
 These read-only views do not rewrite registration snapshots or handwritten notes.
+The terminal layout must not silently drop content: HTML, link definitions, image paths and
+surplus table cells are shown as source text.
 
 笔记编辑命令、VA update、统一实时时间线、交互登记、检索与网页仍是计划项。
 Note editing commands, VA update, a unified live timeline, interactive intake, search and a
