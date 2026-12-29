@@ -13,7 +13,9 @@ vulnarc va check --workspace /absolute/path/to/private-workspace
 
 Prepare and review the intake JSON, preview, then apply. IDs are announced only after the
 record is persisted, reopened and source hashes are checked. An identical repeat reuses
-the ID without replacing handwritten notes. Changed intake is not an overwrite. Failed
+the ID without replacing handwritten notes or later updates. Changed intake is not an
+overwrite; use `va update`. The preview runs the same checks as `--apply`. Problems in other
+cases are warnings on stderr; an unreadable record in `cases/private` still blocks. Failed
 or deleted IDs are not reused; gaps are allowed. The allocation year uses Asia/Shanghai.
 
 `metadata.yaml` stores structured fields and history. `case.md`, `materials.md` and
@@ -21,6 +23,42 @@ or deleted IDs are not reused; gaps are allowed. The allocation year uses Asia/S
 `learning.md` is for handwritten follow-up notes; `learning_notes` remains initial-import
 content. The original report supplies the body, and reviewed JSON supplies import input.
 Read the [maintenance contract](maintenance.md) for VA/RPT rules and distinct counts.
+
+## Update a registered case
+
+Both commands only preview; add `--apply` to write. After writing they print a backup ID and the
+`vulnarc restore` command that undoes it byte for byte.
+
+```bash
+WS="/absolute/path/to/private workspace"
+# The report was edited: recalculate its hash everywhere it is cited
+vulnarc va update VA-2026-0001 --workspace "$WS"
+vulnarc va update VA-2026-0001 --workspace "$WS" --apply
+# Status, external report number and an assigned identifier
+vulnarc va update VA-2026-0001 --submission submitted --external-id 123456 --note "Sent via the platform form" --date 2026-12-20 --workspace "$WS"
+vulnarc va update VA-2026-0001 --status triaged --assign CVE-2026-12345 --workspace "$WS"
+# Add a translation or a receipt; the path and hash are filled in
+vulnarc va update VA-2026-0001 --add translation=report.zh.md --workspace "$WS"
+# A folder was moved: fix the paths of every case at once
+vulnarc va relink /old/reports /new/reports --workspace "$WS"
+```
+
+- When an original changed, `update` refreshes all references to that file together. The preview
+  lists each cited line with its **current** content, because lines may have shifted. Correct one
+  with `--line NUMBER=NEW_LINE`, using the number in brackets. A citation past the end of the file
+  must be corrected before anything is written.
+- Any `update` of the case includes its changed originals, so a status change also accepts an
+  edited report. The output says so; read the preview first. A missing original is a warning and
+  keeps its old reference.
+- `--submission submitted` needs `--note`. The basis defaults to your own statement
+  (`user_instruction`), citing the primary report; `--basis platform_receipt` needs
+  `--evidence FILE`. `--basis` with `--evidence` also documents a `--status` change.
+- `--assign`/`--unassign` accept CVE and GHSA identifiers of this case. A registered reference
+  case cannot become an assigned identifier.
+- `--note` alone records an event. A bare `--date` is stored as given, without a time of day.
+- `relink` moves only files whose bytes equal the registered hash and lists the others on stderr
+  unchanged. Exit status is 1 if nothing could be relinked. RPT reports are not affected.
+- `case.md`, `materials.md` and `timeline.md` stay as registered; `va show` has the current state.
 
 ## Read a registered report and find its materials
 
@@ -107,8 +145,7 @@ returns 1 if any item fails while still showing the entire list. `show` success 
 workspace integrity verdict. `check` retains strict full-workspace checks of source hashes,
 evidence lines and snapshot existence, not Markdown/YAML synchronization.
 
-Moving or editing originals makes validation fail. Note editing commands, VA update, a live
-timeline, interactive intake, search, web UI and cross-machine relinking remain future work.
+Note editing commands, a live timeline, interactive intake, search and a web UI remain future work.
 
 Submission and processing states are separate; explicit provenance distinguishes user
 instructions from platform receipts. Reference identifiers are not this case's assigned

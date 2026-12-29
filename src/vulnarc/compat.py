@@ -6,10 +6,14 @@ from pathlib import Path
 
 from .cli import app
 
+WORKSPACE_COMMANDS = {
+    "register", "show", "list", "check", "read", "materials", "update", "relink",
+}
+
 
 def main() -> None:
     args = sys.argv[1:]
-    if args and args[0] in {"register", "show", "list", "check", "read", "materials"}:
+    if args and args[0] in WORKSPACE_COMMANDS:
         explicit = any(
             arg in {"--workspace", "-w"}
             or arg.startswith("--workspace=")

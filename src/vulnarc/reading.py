@@ -18,6 +18,10 @@ class SelectionError(ValueError):
     """A material number is needed or conflicts with the requested role."""
 
 
+class MaterialError(ValueError):
+    """The selected original no longer matches its registration."""
+
+
 BIDI_CONTROLS = frozenset(
     "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
 )
@@ -124,7 +128,7 @@ def inspect_material(ref: CaseMaterial) -> tuple[bytes | None, str | None]:
 def report_text(ref: CaseMaterial) -> str:
     content, error = inspect_material(ref)
     if error:
-        raise ValueError(f"{error}；原件：{visible_text(ref.path)}")
+        raise MaterialError(f"{error}；原件：{visible_text(ref.path)}")
     if (
         Path(ref.path).suffix.lower() in NON_TEXT_SUFFIXES
         or b"\x00" in content

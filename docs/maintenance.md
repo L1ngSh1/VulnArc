@@ -24,7 +24,38 @@ post-write reopens and error order are retained; shared code does not weaken eit
 
 Report 允许相对工作区路径、可选哈希与纯文字依据；VA 的材料及各类来源必须有绝对路径和哈希。
 两者共用底层材料校验，但保留规则差异。VA 校验只核对生成文档存在，不比较快照是否与 YAML 同步。
-原件移动、编辑或删除会使相应校验失败；本轮不做真实材料迁移。
+原件移动、编辑或删除会使相应校验失败；改过用 `va update`，移动过用 `va relink`。
+Moving, editing or deleting originals fails their checks; repair with `va update` or `va relink`.
+
+## 登记之后的更新 / Updating registered cases
+
+- `va update <ID>` 改状态、外部报告号、本案 CVE/GHSA，追加材料；原件字节变化时重新计算哈希，
+  一次更新该文件在 materials、evidence、ratings、reference_cases 中的全部引用。
+- `va relink <旧前缀> <新前缀>` 跨 VA 案例改路径，只处理与登记哈希完全一致的文件；RPT 不受影响。
+- 两者默认零写入预览，`--apply` 才写。每次写入对每个案例追加一条含前后值的 history 事件，
+  并生成一个备份，可用 `vulnarc restore` 逐字节还原。
+- `id`、`source_key`、`created_at`、`intake_sha256` 不可改；快照文档与 `learning.md` 不重写。
+- 没有跳过哈希校验的开关。更新等于确认“现在的内容就是要登记的内容”，应先看预览。
+
+`va update` and `va relink` preview by default, append one history event with before/after values
+per case, and print a backup ID for `vulnarc restore`. Identity fields, snapshots, notes and
+originals are never rewritten, and there is no switch to skip hash checks.
+
+## 一份坏记录的影响范围 / Isolation
+
+| 问题 / Problem | `va register` | `va update` / `va relink` |
+| --- | --- | --- |
+| 本次材料有误，`source_key` 重复 / Own material or source conflict | 阻止 / blocks | — |
+| 其他案例原件变化、缺失 / Another case's originals | stderr 警告 / warns | 不影响 / unaffected |
+| `cases/private/<目录>/metadata.yaml` 无法解析 / Unusable private case | 阻止并指出文件 / blocks, named | 跳过 / skipped |
+| 没有可识别 `kind` 的 metadata.yaml / Foreign metadata.yaml | stderr 警告 / warns | 不影响 / unaffected |
+
+目录名本身是 VA 编号、却没有有效 `kind` 的，按损坏的案例处理。`register` 预览执行与 `--apply`
+相同的检查。RPT 与研究记录的写入仍要求全部 metadata.yaml 可读取，并会指出出错的文件。
+`va check` 与 `validate` 保持全库严格。
+A folder named like a VA ID without a valid `kind` counts as a damaged case. Registration preview
+runs the same checks as `--apply`. Writes of other record kinds still require every metadata.yaml
+to be readable and name the offending file; `va check` and `validate` stay strict.
 
 ## 统计与后续功能 / Counts and future work
 
@@ -46,8 +77,8 @@ These read-only views do not rewrite registration snapshots or handwritten notes
 The terminal layout must not silently drop content: HTML, link definitions, image paths and
 surplus table cells are shown as source text.
 
-笔记编辑命令、VA update、统一实时时间线、交互登记、检索与网页仍是计划项。
-Note editing commands, VA update, a unified live timeline, interactive intake, search and a
+笔记编辑命令、统一实时时间线、交互登记、检索与网页仍是计划项。
+Note editing commands, a unified live timeline, interactive intake, search and a
 web UI are not implemented. No schema upgrade, conversion or ID reuse is introduced.
 
 相关入口：[安装](installation.md) · [VA 中文](docs-zh/va-quickstart.md) ·

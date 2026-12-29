@@ -13,7 +13,9 @@ vulnarc va check --workspace /absolute/path/to/private-workspace
 ```
 
 先整理 JSON 清单，再预览，再 `--apply`。成功落盘、重新读取并核对原件哈希后才显示分配回执。
-同一份清单重复登记复用原编号，不覆盖手写笔记；内容变化时提示差异，不暗中覆盖。
+同一份清单重复登记复用原编号，不覆盖手写笔记和之后的更新；清单内容变化时拒绝，改用 `va update`。
+预览执行与 `--apply` 相同的检查。其他案例的问题只在 stderr 警告；`cases/private` 下无法解析的记录
+仍会阻止登记，并指出是哪个文件。
 失败或删除后的编号不回收，允许跳号。年度使用 Asia/Shanghai。
 
 ## 五件套
@@ -30,6 +32,38 @@ vulnarc va check --workspace /absolute/path/to/private-workspace
 校验检查这些文档是否存在，不检查与 YAML 的同步。原报告是正文来源，JSON 是导入依据。
 `submitted` 表示登记状态，`submission_basis` 标明用户口径还是平台回执，
 `processing_status` 独立记录平台处理结果。按用户口径登记时仍保留回执待补说明。
+
+## 登记以后：更新案例
+
+两个命令默认只预览，加 `--apply` 才写入。写入后打印备份编号和对应的 `vulnarc restore` 命令，
+可以逐字节还原。
+
+```bash
+WS="/absolute/path/to/private workspace"
+# 报告改过：重新计算哈希，更新所有引用
+vulnarc va update VA-2026-0001 --workspace "$WS"
+vulnarc va update VA-2026-0001 --workspace "$WS" --apply
+# 改状态、外部报告号、本案编号
+vulnarc va update VA-2026-0001 --submission submitted --external-id 123456 --note "已通过平台表单提交" --date 2026-12-20 --workspace "$WS"
+vulnarc va update VA-2026-0001 --status triaged --assign CVE-2026-12345 --workspace "$WS"
+# 补翻译或回执，路径和哈希自动填
+vulnarc va update VA-2026-0001 --add translation=报告.zh.md --workspace "$WS"
+# 整个文件夹移动过：一次改好所有案例的路径
+vulnarc va relink /旧位置/reports /新位置/reports --workspace "$WS"
+```
+
+- 原件改过时，`update` 会同时更新该文件的全部引用。预览列出每处引用的行号和该行**现在**的内容，
+  因为行号可能已经错位；用 `--line 编号=新行号` 更正，编号是预览方括号里的数字。
+  引用行号超出文件末尾时，必须先更正才能写入。
+- 对案例的任何一次 `update` 都包含已变化的原件，所以改状态时也会一并接受改过的报告。
+  输出会写明，请先看预览。原件缺失只警告，引用保持不变。
+- `--submission submitted` 需要 `--note`。依据默认是用户口径（`user_instruction`），引用主报告；
+  `--basis platform_receipt` 需要 `--evidence 回执文件`。`--basis` 加 `--evidence` 也可以给 `--status` 留依据。
+- `--assign`、`--unassign` 只接受本案的 CVE/GHSA；已登记为参考案例的编号不能改成本案编号。
+- 只写 `--note` 会记录一条事件。`--date` 只有日期时按原样保存，不补具体时间。
+- `relink` 只处理与登记哈希完全一致的文件，其余在 stderr 列出、保持不动；一个都没处理时退出码为 1。
+  不影响 RPT 报告。
+- `case.md`、`materials.md`、`timeline.md` 仍是登记时的快照，最新状态看 `va show`。
 
 ## 登记以后：阅读正文与查找材料
 
@@ -101,9 +135,9 @@ vulnarc va read VA-2026-0001 --raw --workspace "$WS"
 
 ## 当前边界与后续升级
 
-- 当前支持人工审阅后的 JSON 导入、编号、概览、完整正文阅读、材料列表与哈希校验；还没有交互向导或 VA 更新命令。
-- 当前链接原始材料的绝对路径。移动、编辑、删除原件会使校验失败；迁移需要重新链接并留记录。
+- 当前支持人工审阅后的 JSON 导入、编号、概览、完整正文阅读、材料列表与哈希校验、登记后更新与重新关联；还没有交互向导。
+- 当前链接原始材料的绝对路径。编辑原件后用 `va update`，移动后用 `va relink`，两者都留记录。
 - 不上传外部平台，不运行报告命令，不联网查验漏洞。
-- 笔记编辑命令、`va update`、统一实时时间线、交互登记、检索与网页均尚未实现。
+- 笔记编辑命令、统一实时时间线、交互登记、检索与网页均尚未实现。
 - 正式仓库已整合 VA；日期交付目录仅作历史与回退材料，不继续开发。
 - 代码回滚与资料撤销分开处理。封存资料时保留 VA 编号与流水，不回收编号。

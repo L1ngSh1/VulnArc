@@ -124,7 +124,8 @@ vulnarc va check --workspace "$WS"
 ```
 
 `show` displays an overview; `read` verifies the selected report; `materials` checks each listed original.
-Moving or changing an original file requires updating the archive's references through a reviewed maintenance process.
+After editing an original, run `vulnarc va update VA-2026-0001`; after moving files, run `vulnarc va relink OLD NEW`.
+Both preview by default and write only with `--apply`. `va update` also records status changes, external numbers and new materials.
 See the [VA guide](docs/va-quickstart.md) for details.
 
 ---
@@ -135,6 +136,7 @@ See the [VA guide](docs/va-quickstart.md) for details.
 VulnArc/
 ├── src/vulnarc/      # CLI and application logic
 │   ├── va.py        # Case registration and VA commands
+│   ├── maintain.py  # Updates and relinking of registered cases
 │   ├── reading.py   # Report selection and verified text reading
 │   ├── display.py   # Terminal report layout
 │   ├── materials.py # Shared material verification
@@ -160,7 +162,7 @@ The next interface under consideration is a **keyboard-driven terminal workbench
 a case list beside a reading pane, with views for the overview, report, translation and materials.
 
 The workbench is currently a [design proposal](docs/workbench-design.md), not a shipped feature.
-Search, interactive intake and VA update commands remain future work.
+Search and interactive intake remain future work.
 
 ---
 

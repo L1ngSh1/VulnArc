@@ -123,7 +123,8 @@ vulnarc va check --workspace "$WS"
 ```
 
 `show` 展示概览，`read` 核对所选报告，`materials` 逐项核对原件。
-移动或修改原件后，需要审阅并维护对应引用。完整用法见 [VA 使用指南](va-quickstart.md)。
+改过原件后运行 `vulnarc va update VA-2026-0001`，移动过文件后运行 `vulnarc va relink 旧位置 新位置`。
+两者默认只预览，加 `--apply` 才写入；`va update` 也用来改状态、外部编号和追加材料。完整用法见 [VA 使用指南](va-quickstart.md)。
 
 ---
 
@@ -133,6 +134,7 @@ vulnarc va check --workspace "$WS"
 VulnArc/
 ├── src/vulnarc/      # 命令行入口与应用逻辑
 │   ├── va.py        # VA 登记与查询命令
+│   ├── maintain.py  # 已登记案例的更新与重新关联
 │   ├── reading.py   # 报告选择与校验后读取
 │   ├── display.py   # 终端阅读排版
 │   ├── materials.py # 共用材料校验
@@ -157,7 +159,7 @@ VulnArc/
 在概览、正文、翻译和材料之间切换，减少反复输入命令的操作。
 
 工作台目前处于[设计阶段](../workbench-design.md)，尚未实现。
-检索、交互登记和 VA 更新命令留待后续逐步完善。
+检索和交互登记留待后续逐步完善。
 
 ---
 

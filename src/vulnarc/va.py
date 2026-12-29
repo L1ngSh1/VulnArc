@@ -2,7 +2,9 @@
 
 import json
 import re
+import shlex
 import unicodedata
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated
@@ -10,12 +12,15 @@ from zoneinfo import ZoneInfo
 
 import typer
 import yaml
+from pydantic import ValidationError
 
 from .display import pretty_enabled, render_report
 from .history import event, now
+from .maintain import Basis, OptionError, plan_relink, plan_update, store
 from .materials import verify_case_materials as verify_materials
-from .models import CaseDetails, VACase
+from .models import CaseDetails, ProcessingStatus, SubmissionStatus, VACase
 from .reading import (
+    MaterialError,
     ReportKind,
     SelectionError,
     inspect_material,
@@ -26,10 +31,17 @@ from .reading import (
     visible_text,
 )
 from .storage import (
+    PRIVATE_CASES,
+    RECORD_ERRORS,
+    contained,
     create_record,
     digest,
+    error_reason,
+    load_all,
     load_yaml,
     metadata_files,
+    next_va_number,
+    unusable_cases,
     validate_workspace,
 )
 
@@ -39,6 +51,7 @@ va_app = typer.Typer(
 )
 Workspace = Annotated[Path, typer.Option("--workspace", "-w", help="私有案例工作区")]
 INTAKE_SCHEMA = "vulnarc-case-intake-v1"
+WARNING_LIMIT = 10
 
 
 def local_year() -> str:
@@ -145,26 +158,17 @@ def render_documents(data: dict) -> dict[str, str]:
     }
 
 
-def register_case(workspace: Path, intake: Path) -> tuple[VACase, Path, bool]:
-    details, fingerprint = read_intake(intake)
-    verify_materials(details)
-    errors = validate_workspace(workspace)
-    if errors:
-        raise ValueError("existing workspace validation failed: " + errors[0])
-    for path in metadata_files(workspace):
-        existing = load_yaml(path)
-        if existing.get("source_key") != details.source_key:
-            continue
-        if existing.get("kind") != "va_case" or existing.get("intake_sha256") != fingerprint:
-            raise ValueError("source already registered with different data; no overwrite")
-        record = VACase.model_validate(existing)
-        verify_materials(record)
-        for name in render_documents(existing):
-            if not (path.parent / name).is_file():
-                raise ValueError(f"existing case is incomplete: {name}")
-        return record, path.parent, False
+@dataclass
+class Registration:
+    details: CaseDetails
+    fingerprint: str
+    existing: tuple[VACase, Path] | None = None
+    warnings: list[str] = field(default_factory=list)
+
+
+def new_case_data(details: CaseDetails, fingerprint: str) -> dict:
     stamp = now()
-    data = details.model_dump(mode="json") | {
+    return details.model_dump(mode="json") | {
         "id": None,
         "kind": "va_case",
         "schema_version": 1,
@@ -173,10 +177,59 @@ def register_case(workspace: Path, intake: Path) -> tuple[VACase, Path, bool]:
         "intake_sha256": fingerprint,
         "history": [event("case_registered", {}, note="本地材料归档，未对外提交")],
     }
+
+
+def plan_registration(workspace: Path, intake: Path) -> Registration:
+    """Every check of a real registration, without writing; other cases only add warnings."""
+    details, fingerprint = read_intake(intake)
+    if workspace.exists() and not workspace.is_dir():
+        raise ValueError(f"工作区不是目录：{workspace}")
+    problems = unusable_cases(workspace)
+    if problems:
+        raise ValueError(
+            "以下案例记录无法解析，无法确认编号和来源是否重复，请先修复：\n" + "\n".join(problems)
+        )
+    plan = Registration(details, fingerprint)
+    for path, data in load_all(workspace)[0]:
+        if data.get("source_key") != details.source_key:
+            continue
+        found = data.get("id")
+        if data.get("kind") != "va_case" or data.get("intake_sha256") != fingerprint:
+            raise ValueError(
+                f"source already registered with different data; no overwrite。"
+                f"来源 {details.source_key} 已登记为 {found}；修改已登记案例请用 va update {found}"
+            )
+        record = VACase.model_validate(data)
+        try:
+            verify_materials(record)
+        except (ValueError, OSError) as exc:
+            raise ValueError(
+                f"{exc}\n该清单已登记为 {found}：原件改过请用 va update {found}，"
+                "移动过请用 va relink"
+            ) from exc
+        for name in render_documents(data):
+            if not (path.parent / name).is_file():
+                raise ValueError(f"existing case is incomplete: {name}")
+        plan.existing = record, path.parent
+        break
+    if plan.existing is None:
+        verify_materials(details)
+        root, year = workspace.resolve(), local_year()
+        number = next_va_number(root, year)[2]
+        candidate = new_case_data(details, fingerprint) | {"id": f"VA-{year}-{number:04d}"}
+        contained(root, root.joinpath(*PRIVATE_CASES, candidate["id"]))
+        render_documents(candidate)
+    plan.warnings = validate_workspace(workspace)
+    return plan
+
+
+def apply_registration(workspace: Path, plan: Registration) -> tuple[VACase, Path, bool]:
+    if plan.existing:
+        return *plan.existing, False
     path = create_record(
         workspace,
-        "cases/private",
-        data,
+        "/".join(PRIVATE_CASES),
+        new_case_data(plan.details, plan.fingerprint),
         {},
         prefix="VA",
         target=local_year(),
@@ -189,6 +242,10 @@ def register_case(workspace: Path, intake: Path) -> tuple[VACase, Path, bool]:
         if not (path / name).is_file():
             raise ValueError(f"incomplete persisted case: {name}")
     return record, path, True
+
+
+def register_case(workspace: Path, intake: Path) -> tuple[VACase, Path, bool]:
+    return apply_registration(workspace, plan_registration(workspace, intake))
 
 
 def clean(text: str) -> str:
@@ -248,6 +305,29 @@ def receipt(record: VACase, path: Path, mode="show") -> None:
     typer.echo(f"查看：va show {record.id}")
 
 
+def warn(messages: list[str], title: str = "", limit: int | None = WARNING_LIMIT) -> None:
+    """Problems outside the current request: always visible, never on stdout."""
+    if messages and title:
+        typer.echo(f"警告：{title}：", err=True)
+    for message in messages[:limit]:
+        typer.echo(f"{'  ' if title else '警告：'}{visible_text(message)}", err=True)
+    if limit and len(messages) > limit:
+        typer.echo(f"  另有 {len(messages) - limit} 条，运行 va check 查看全部", err=True)
+
+
+def fail(title: str, exc: Exception) -> None:
+    lines = [" ".join(line.split()) for line in str(exc).split("\n")]
+    if isinstance(exc, (ValidationError, yaml.YAMLError)):
+        lines = [error_reason(exc)]
+    typer.echo(f"{title}：" + "\n".join(visible_text(line) for line in lines), err=True)
+    raise typer.Exit(2 if isinstance(exc, OptionError) else 1) from exc
+
+
+def restore_command(workspace: Path, backup: str) -> str:
+    args = ["vulnarc", "restore", backup, "--workspace", str(workspace.resolve())]
+    return visible_text(shlex.join(args))
+
+
 @va_app.command("register")
 def register(
     intake: Path,
@@ -256,18 +336,112 @@ def register(
 ):
     """导入已经人工整理的案例清单。默认只预览，--apply 才保存与分配编号。"""
     try:
-        if not apply:
-            details, _ = read_intake(intake)
-            verify_materials(details)
-            typer.echo("登记预览 · 尚未分配编号 · 零工作区写入")
-            typer.echo(f"项目：{details.project}\n标题：{details.title}")
-            typer.echo(f"材料：{len(details.materials)} 份\n本地确认登记请添加 --apply")
+        plan = plan_registration(workspace, intake)
+        warn(plan.warnings, "其他记录有问题，不影响本次登记")
+        if apply:
+            record, path, created = apply_registration(workspace, plan)
+            receipt(record, path, "created" if created else "existing")
             return
-        record, path, created = register_case(workspace, intake)
-        receipt(record, path, "created" if created else "existing")
-    except (ValueError, OSError, KeyError) as exc:
-        typer.echo(f"登记未完成：{exc}", err=True)
-        raise typer.Exit(1) from exc
+    except (*RECORD_ERRORS, KeyError) as exc:
+        fail("登记未完成", exc)
+    if plan.existing:
+        record_id = plan.existing[0].id
+        typer.echo(f"登记预览 · 该清单已登记为 {record_id} · --apply 会返回原编号，不写入")
+        return
+    details = plan.details
+    typer.echo("登记预览 · 尚未分配编号 · 零工作区写入")
+    typer.echo(f"项目：{clean(details.project)}\n标题：{clean(details.title)}")
+    typer.echo(f"材料：{len(details.materials)} 份\n本地确认登记请添加 --apply")
+
+
+@va_app.command("update")
+def update(
+    record_id: str,
+    workspace: Workspace,
+    submission: Annotated[SubmissionStatus | None, typer.Option(help="提交状态")] = None,
+    basis: Annotated[
+        Basis | None, typer.Option(help="依据类型；登记 submitted 时默认为用户口径")
+    ] = None,
+    status: Annotated[ProcessingStatus | None, typer.Option(help="平台处理状态")] = None,
+    external_id: Annotated[str | None, typer.Option(help="平台的外部报告号")] = None,
+    assign: Annotated[
+        list[str] | None, typer.Option(help="增加本案获配的 CVE/GHSA，可重复")
+    ] = None,
+    unassign: Annotated[list[str] | None, typer.Option(help="移除登记错的本案编号")] = None,
+    add: Annotated[
+        list[str] | None,
+        typer.Option(metavar="角色=路径", help="追加材料，例如 translation=报告.zh.md，可重复"),
+    ] = None,
+    evidence: Annotated[Path | None, typer.Option(help="依据文件，例如平台回执")] = None,
+    line: Annotated[
+        list[str] | None,
+        typer.Option(metavar="编号=行号", help="按预览里的编号更正引用行号，可重复"),
+    ] = None,
+    note: Annotated[str | None, typer.Option(help="本次更新的备注")] = None,
+    date: Annotated[str | None, typer.Option(help="事件实际发生的日期，例如 2026-12-20")] = None,
+    apply: Annotated[bool, typer.Option("--apply", help="确认写入")] = False,
+):
+    """更新已登记案例；原件改过时重新计算哈希并更新全部引用。默认只预览。"""
+    backup = None
+    try:
+        plan = plan_update(
+            workspace, record_id, submission=submission, basis=basis, status=status,
+            external_id=external_id, assign=assign, unassign=unassign, add=add,
+            evidence=evidence, lines=line, note=note, date=date,
+        )
+        if apply:
+            backup = store(workspace, plan)
+    except RECORD_ERRORS as exc:
+        fail("更新未完成", exc)
+    warn(plan.warnings)
+    typer.echo(f"{'已更新' if apply else '更新预览 · 零工作区写入'} · {record_id}")
+    for text in plan.report:
+        typer.echo(visible_text(text))
+    if backup:
+        typer.echo(f"备份：{backup}")
+        typer.echo(f"撤销：{restore_command(workspace, backup)}")
+    else:
+        typer.echo("确认写入请添加 --apply")
+
+
+@va_app.command("relink")
+def relink(
+    old: Annotated[Path, typer.Argument(metavar="旧前缀", help="原来的文件夹或文件")],
+    new: Annotated[Path, typer.Argument(metavar="新前缀", help="现在的文件夹或文件")],
+    workspace: Workspace,
+    apply: Annotated[bool, typer.Option("--apply", help="确认写入")] = False,
+):
+    """原件移动后跨案例批量改路径；只处理哈希完全一致的文件。默认只预览。"""
+    try:
+        plan = plan_relink(workspace, old, new)
+    except RECORD_ERRORS as exc:
+        fail("重新关联未完成", exc)
+    warn(plan.unreadable, "以下记录无法解析，已跳过")
+    warn(plan.skipped, "以下文件保持原路径", limit=None)
+    if not plan.cases:
+        fail("重新关联未完成", ValueError("没有可以重新关联的文件"))
+    typer.echo("重新关联" if apply else "重新关联预览 · 零工作区写入")
+    failed = 0
+    for case in plan.cases:
+        typer.echo(f"{case.record_id} · {len(case.report)} 个文件")
+        for text in case.report:
+            typer.echo(f"  {visible_text(text)}")
+        if not apply:
+            continue
+        try:
+            backup = store(workspace, case)
+        except RECORD_ERRORS as exc:
+            failed += 1
+            typer.echo(f"{case.record_id} 未写入：{visible_text(error_reason(exc))}", err=True)
+        else:
+            typer.echo(f"  备份：{backup}")
+    if not apply:
+        typer.echo("确认写入请添加 --apply")
+        return
+    typer.echo(f"已写入 {len(plan.cases) - failed} 个案例，每个案例可单独撤销："
+               f"{restore_command(workspace, '备份编号')}")
+    if failed:
+        raise typer.Exit(1)
 
 
 @va_app.command("show")
@@ -309,6 +483,11 @@ def read_report(
         raise typer.Exit(2) from exc
     except (ValueError, OSError, yaml.YAMLError) as exc:
         typer.echo(f"阅读未完成：{visible_text(str(exc))}", err=True)
+        if isinstance(exc, MaterialError):
+            typer.echo(
+                f"原件改过：核对后运行 va update {record_id}；移动过：运行 va relink 旧位置 新位置",
+                err=True,
+            )
         raise typer.Exit(1) from exc
     if pretty_enabled(pretty=pretty, raw=raw):
         render_report(record, ref, report, text, width=width)
