@@ -47,7 +47,7 @@ vulnarc va register 报告.intake.json --workspace "$WS" --apply
 | `source_key` | 以 `VA:` 开头，每份报告不同；登记后不可改 |
 | `category`、`summary` | 分类和摘要，文字 |
 | `cwe` | 例如 `["CWE-79"]` |
-| `ratings` | 见下方示例；`version` 为 `3.1`、`4.0`；`attribution` 为 `reporter`、`reporter_alternative`、`vendor` |
+| `ratings` | 见下方示例；`version` 为 `2.0`、`3.0`、`3.1`、`4.0`；`attribution` 为 `reporter`（报告自评）、`reporter_alternative`（报告备选）、`vendor`（厂商）、`nvd`、`cna` |
 | `assigned_identifiers` | 只写本案获配的 CVE/GHSA |
 | `reference_cases` | 引用的历史案例，例如 `[{"identifier": "CVE-2020-0001", "source": {"line": 30}}]` |
 | `reported_versions`、`learning_notes`、`missing_information`、`legacy_ids` | 文字列表，可留空 |
@@ -64,6 +64,9 @@ vulnarc va register 报告.intake.json --workspace "$WS" --apply
   }
 ]
 ```
+
+`vector` 以 `CVSS:版本/` 开头。CVSS 2.0 例外，没有前缀，直接写 `AV:N/AC:L/Au:N/C:P/I:P/A:P`，
+不带有些数据库加的括号。
 
 `source` 只写 `line` 时指主报告的那一行，登记时自动补上路径和哈希；依据在别的文件里，就要写全
 `type`、`path`、`sha256`。项目、标题、分类、摘要、CWE 和评分在登记后不能用 `va update` 改，请在登记前补好。
@@ -118,6 +121,24 @@ vulnarc va relink /旧位置/reports /新位置/reports --workspace "$WS"
   不影响 RPT 报告。
 - `case.md`、`materials.md`、`timeline.md` 仍是登记时的快照，最新状态看 `va show`。
 
+## 登记以后：查找案例
+
+```bash
+WS="/absolute/path/to/private workspace"
+vulnarc va list --workspace "$WS"
+vulnarc va list --project example --submission submitted --status triaged --workspace "$WS"
+vulnarc va list --keyword xss --keyword CWE-79 --workspace "$WS"
+```
+
+- 每行是编号、提交状态、平台处理状态、评分、项目、标题。评分取报告自评，没有就取登记的第一条，
+  并注明版本和归属；`+1` 表示另外还登记了一条。
+- `--project` 匹配项目名的一部分。`--keyword`（`-k`）在编号、项目、标题、分类、摘要、CWE、本案编号、
+  外部报告号、原编号里找，重复使用时须全部符合。都不分大小写。不搜索报告正文，也不搜索引用的参考案例。
+- `--submission` 可选 `unknown`、`not_submitted`、`submitted`、`withdrawn`；`--status` 可选 `unknown`、
+  `pending_review`、`triaged`、`accepted`、`duplicate`、`informative`、`rejected`、`resolved`。
+- 某个 `metadata.yaml` 损坏时，其余案例照常列出，坏文件的路径写到 stderr，退出码为 1。
+  工作区不存在时直接报错，不会当成空库。
+
 ## 登记以后：阅读正文与查找材料
 
 ```bash
@@ -128,14 +149,18 @@ vulnarc va read VA-2026-0001 --report translation --workspace "$WS"
 vulnarc va materials VA-2026-0001 --workspace "$WS"
 # 存在多份翻译时，使用材料清单给出的当前序号：
 vulnarc va read VA-2026-0001 --report translation --material 2 --workspace "$WS"
+# PoC、回执等其他文本材料，只写序号就能打开：
+vulnarc va read VA-2026-0001 --material 3 --workspace "$WS"
 ```
 
-- `show` 只读元数据：编号、标题、来源、评分归属、登记/处理状态、材料数量与操作命令。
+- `show` 只读元数据：编号、标题、来源、分类、CWE、本案 CVE/GHSA、外部报告号、摘要、待补信息、
+  评分归属、登记/处理状态、材料数量、`learning.md` 路径与操作命令。
   命令包含当前实际工作区，并引用空格路径。材料明确标为**未校验**；缺失附件不阻止概览。
   登记成功回执仍保留完整核对语义，两者不混用。
 - `read` 缺省选择已登记的 `primary_report`；`--report translation` 选择已登记翻译，
   不按文件名猜测，也不自动翻译。对应角色存在多份时必须加 `--material N`。
-  N 是 `materials` 当前从 1 开始的序号，不是持久 ID；越界或角色不一致返回参数错误。
+  N 是 `materials` 当前从 1 开始的序号，不是持久 ID；只写 `--material N` 可打开主报告或其他角色的材料；
+  翻译仍须加 `--report translation`。越界，或与写明的 `--report` 角色不一致，返回参数错误。
 - 管道或 `--raw` 模式的完整 UTF-8 正文走 stdout，不截断、不额外添加末尾换行；编号、角色、原件路径及
   SHA-256 核对结果走 stderr。BOM 按编码标记处理；终端和双向文本控制字符可见化，
   正常 Markdown 换行、制表符保留。哈希针对原始字节，显示的正是这一次核对的字节。
@@ -159,6 +184,7 @@ vulnarc va read VA-2026-0001 --report translation --material 2 --workspace "$WS"
 
 - HTML 标签、注释、`<!DOCTYPE …>` 和 `<token>` 这类占位符原样显示，不解释、不执行；
   `.html`/`.htm` 报告整份按源码显示。
+- PoC、回执等其他角色的材料按原文显示；文件是 `.md`、`.markdown` 时才按 Markdown 排版。
 - `[1]: https://…` 这类链接定义原样保留；图片显示为“说明 (路径)”；链接和图片的标题一并显示。
 - 表格某行的单元格多于表头，或列数多到当前宽度放不下时，整张表按原文代码块显示。
 - 代码块首行不是语言名时（例如把请求行写在 ```` ``` ```` 后面），该行显示在代码块上方。
@@ -188,9 +214,9 @@ vulnarc va read VA-2026-0001 --raw --workspace "$WS"
 
 ## 当前边界与后续升级
 
-- 当前支持从报告生成清单草稿、人工审阅后的 JSON 导入、编号、概览、完整正文阅读、材料列表与哈希校验、登记后更新与重新关联；还没有交互向导。
+- 当前支持从报告生成清单草稿、人工审阅后的 JSON 导入、编号、筛选、概览、完整正文阅读、材料列表与哈希校验、登记后更新与重新关联；还没有交互向导。
 - 当前链接原始材料的绝对路径。编辑原件后用 `va update`，移动后用 `va relink`，两者都留记录。
 - 不上传外部平台，不运行报告命令，不联网查验漏洞。
-- 笔记编辑命令、统一实时时间线、交互登记、检索与网页均尚未实现。
+- 笔记编辑命令、统一实时时间线、交互登记、正文全文检索与网页均尚未实现。
 - 正式仓库已整合 VA；日期交付目录仅作历史与回退材料，不继续开发。
 - 代码回滚与资料撤销分开处理。封存资料时保留 VA 编号与流水，不回收编号。

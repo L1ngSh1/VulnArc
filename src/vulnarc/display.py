@@ -21,9 +21,10 @@ from rich.syntax import Syntax
 from rich.text import Text
 
 from .models import CaseMaterial, VACase
-from .reading import ReportKind, visible_text
+from .reading import ReportKind, report_kind, visible_text
 
 HTML_SUFFIXES = frozenset({".html", ".htm"})
+MARKDOWN_SUFFIXES = frozenset({".md", ".markdown"})
 # markdown-it drops everything nested deeper than this without reporting it.
 MAX_NESTING = 20
 CELL_SEPARATOR = re.compile(r"(?<!\\)\|")
@@ -205,10 +206,11 @@ def pretty_enabled(*, pretty: bool, raw: bool) -> bool:
 def reading_header(
     record: VACase,
     ref: CaseMaterial,
-    report: ReportKind,
+    report: ReportKind | None,
 ) -> Group:
     """All metadata is literal Text, never Rich markup or a terminal hyperlink."""
-    selected = "主报告" if report == ReportKind.PRIMARY else "已登记翻译"
+    names = {ReportKind.PRIMARY: "主报告", ReportKind.TRANSLATION: "已登记翻译"}
+    selected = names.get(report, f"其他材料（{visible_text(ref.role)}）")
     lines = [
         Text(f"{record.id}  ·  {selected}  ·  SHA-256 已核对", style="bold green"),
         Text(visible_text(record.title), style="bold"),
@@ -221,8 +223,12 @@ def reading_header(
     tabs = "● 主报告" if report == ReportKind.PRIMARY else "○ 主报告"
     if has_translation:
         tabs += "     " + ("● 已登记翻译" if report == ReportKind.TRANSLATION else "○ 已登记翻译")
+    if report is None:
+        tabs += f"     ● {selected}"
     lines.append(Text(tabs, style="bold cyan"))
-    if has_translation:
+    if report is None:
+        lines.append(Text("返回主报告：去掉 --material", style="cyan"))
+    elif has_translation:
         other = "translation" if report == ReportKind.PRIMARY else "primary"
         label = "已登记翻译（中文报告若已登记）" if other == "translation" else "主报告"
         lines.append(Text(f"切换到{label}：追加 --report {other}", style="cyan"))
@@ -232,10 +238,14 @@ def reading_header(
     return Group(*lines)
 
 
-def report_body(text: str, path: str, width: int):
+def report_body(text: str, ref: CaseMaterial, width: int):
     """Lay out Markdown; show source when it is not Markdown or would lose content."""
-    if Path(path).suffix.lower() in HTML_SUFFIXES:
+    suffix = Path(ref.path).suffix.lower()
+    if suffix in HTML_SUFFIXES:
         return "正文 · HTML 源码", source_block(text, "html")
+    # Reports are Markdown whatever their file name; a PoC or receipt only if it says so.
+    if report_kind(ref) is None and suffix not in MARKDOWN_SUFFIXES:
+        return "正文 · 原文", source_block(text, Syntax.guess_lexer(ref.path))
     markdown = ReportMarkdown(text, justify="left")
     # A quote or list level takes about two cells; leave room for the text itself.
     if markdown.nesting >= min(MAX_NESTING, (width - 8) // 2):
@@ -246,7 +256,7 @@ def report_body(text: str, path: str, width: int):
 def render_report(
     record: VACase,
     ref: CaseMaterial,
-    report: ReportKind,
+    report: ReportKind | None,
     text: str,
     *,
     width: int | None = None,
@@ -278,7 +288,7 @@ def render_report(
             )
         )
     )
-    title, body = report_body(text, ref.path, page_width - 6)
+    title, body = report_body(text, ref, page_width - 6)
     console.print()
     console.print(
         Align.center(

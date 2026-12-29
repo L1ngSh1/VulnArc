@@ -71,13 +71,35 @@ A folder named like a VA ID without a valid `kind` counts as a damaged case. Reg
 runs the same checks as `--apply`. Writes of other record kinds still require every metadata.yaml
 to be readable and name the offending file; `va check` and `validate` stay strict.
 
+查看类命令 / Read-only commands:
+
+- `va list`、`list`、`stats`、`report list` 照常给出正常记录，坏文件的路径和原因写到 stderr，退出码为 1；
+  `stats` 的数字不含坏文件。`va list` 和 `report list` 只报告无法读取的文件和各自类型的坏记录。
+- `show`、`read`、`materials`、`compare` 只受所选记录影响。
+- 工作区不存在或不是目录时报错，不当成空库，也不会被创建。`va register`、`report add`、`new` 仍可新建
+  工作区；`va register` 的预览会写明将要新建的路径。
+
+`va list`, `list`, `stats` and `report list` show the valid records, name damaged files on stderr
+and exit with status 1; `stats` does not count damaged files. Commands about one record depend only
+on that record. A workspace that is missing or not a directory is an error and is never created by a
+read-only command, update or restore.
+
+## 评分 / Ratings
+
+- 版本支持 2.0、3.0、3.1、4.0。2.0 的向量没有 `CVSS:` 前缀，用 2.0 独有的 `Au` 指标识别。
+- 归属为 `reporter`、`reporter_alternative`、`vendor`、`nvd`、`cna`。只转录并保留归属，不重新计算。
+- 列表和回执优先显示 `reporter` 的评分，没有才显示第一条，并总是注明归属。
+
+Versions 2.0–4.0 are accepted; a 2.0 vector has no `CVSS:` prefix and is recognised by its `Au`
+metric. Ratings are transcribed with their attribution, never recalculated.
+
 ## 统计与后续功能 / Counts and future work
 
 VA 案例数由 `vulnarc va list` 给出，RPT 报告数由 `report list` / `stats` 的报告段给出。
 研究记录使用原 `list` / `stats` 入口；全库清单包括不同 kind，不能当作一个去重漏洞数。
 VA and RPT counts are distinct; neither changes research validation/rejection denominators.
 
-`va read` 已支持主报告/登记翻译正文；`va materials` 给出完整的逐项原件校验清单。
+`va read` 已支持主报告/登记翻译正文，以及按序号打开其他文本材料；`va materials` 给出完整的逐项原件校验清单。
 `va show` 是元数据概览，标记材料未校验并提供实际工作区命令，不复用登记回执的核对结论。
 阅读只检查所选报告，校验与显示共享同次读取的字节；材料缺失/变化时仍可使用正常部分。
 这些命令不写快照、不创建副本、不新增 history；`register/check` 继续使用原严格校验。
@@ -85,14 +107,14 @@ VA and RPT counts are distinct; neither changes research validation/rejection de
 管道或 `--raw` 保持完整原文；`--pretty` 可强制版面，不向原件写入空行。
 排版视图不得静默丢内容：HTML、链接定义、图片路径、超出表头的单元格等按原文显示。
 信息与来源走 stderr，正文走 stdout；切换已登记翻译仍使用 `--report translation`，不自动翻译。
-`va read` reads registered primary/translation reports; `va materials` checks each original.
+`va read` reads registered primary/translation reports and, by number, other text materials; `va materials` checks each original.
 `show` is an unverified metadata overview, not a registration receipt or integrity verdict.
 These read-only views do not rewrite registration snapshots or handwritten notes.
 The terminal layout must not silently drop content: HTML, link definitions, image paths and
 surplus table cells are shown as source text.
 
-笔记编辑命令、统一实时时间线、交互登记、检索与网页仍是计划项。
-Note editing commands, a unified live timeline, interactive intake, search and a
+笔记编辑命令、统一实时时间线、交互登记、正文全文检索与网页仍是计划项。
+Note editing commands, a unified live timeline, interactive intake, full-text search and a
 web UI are not implemented. No schema upgrade, conversion or ID reuse is introduced.
 
 相关入口：[安装](installation.md) · [VA 中文](docs-zh/va-quickstart.md) ·

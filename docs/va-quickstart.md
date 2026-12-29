@@ -56,7 +56,7 @@ What to write in the manifest:
 | `source_key` | Starts with `VA:`, unique per report, fixed after registration |
 | `category`, `summary` | Text |
 | `cwe` | For example `["CWE-79"]` |
-| `ratings` | See below; `version` is `3.1` or `4.0`; `attribution` is `reporter`, `reporter_alternative` or `vendor` |
+| `ratings` | See below; `version` is `2.0`, `3.0`, `3.1` or `4.0`; `attribution` is `reporter`, `reporter_alternative`, `vendor`, `nvd` or `cna` |
 | `assigned_identifiers` | Only CVE/GHSA identifiers assigned to this case |
 | `reference_cases` | Cited past cases, for example `[{"identifier": "CVE-2020-0001", "source": {"line": 30}}]` |
 | `reported_versions`, `learning_notes`, `missing_information`, `legacy_ids` | Lists of text, may stay empty |
@@ -73,6 +73,9 @@ What to write in the manifest:
   }
 ]
 ```
+
+A `vector` starts with `CVSS:` and its version, except CVSS 2.0, which has no prefix: write
+`AV:N/AC:L/Au:N/C:P/I:P/A:P`, without the parentheses some databases add.
 
 A `source` with only `line` means that line of the primary report; registration adds the path and
 hash. A source in another file needs `type`, `path` and `sha256`. Project, title, category, summary,
@@ -118,6 +121,26 @@ vulnarc va relink /old/reports /new/reports --workspace "$WS"
   unchanged. Exit status is 1 if nothing could be relinked. RPT reports are not affected.
 - `case.md`, `materials.md` and `timeline.md` stay as registered; `va show` has the current state.
 
+## Find a case: va list
+
+```bash
+WS="/absolute/path/to/private workspace"
+vulnarc va list --workspace "$WS"
+vulnarc va list --project example --submission submitted --status triaged --workspace "$WS"
+vulnarc va list --keyword xss --keyword CWE-79 --workspace "$WS"
+```
+
+- Each row has the ID, submission status, processing status, rating, project and title. The rating
+  is the report's own, or the first registered one, with its version and attribution; `+1` means one
+  more is registered.
+- `--project` matches part of the name. `--keyword` (`-k`) looks in ID, project, title, category,
+  summary, CWE, assigned identifiers, external report number and legacy IDs; repeated keywords must
+  all match. Case is ignored. Report bodies and cited reference cases are not searched.
+- `--submission` is `unknown`, `not_submitted`, `submitted` or `withdrawn`. `--status` is `unknown`,
+  `pending_review`, `triaged`, `accepted`, `duplicate`, `informative`, `rejected` or `resolved`.
+- A damaged `metadata.yaml` does not hide the other cases: its path goes to stderr and the exit
+  status is 1. A workspace that does not exist is an error, not an empty list.
+
 ## Read a registered report and find its materials
 
 ```bash
@@ -128,16 +151,21 @@ vulnarc va read VA-2026-0001 --report translation --workspace "$WS"
 vulnarc va materials VA-2026-0001 --workspace "$WS"
 # If several translations are registered, use the number shown by materials:
 vulnarc va read VA-2026-0001 --report translation --material 2 --workspace "$WS"
+# Other text materials, such as a PoC or receipt, open by number alone:
+vulnarc va read VA-2026-0001 --material 3 --workspace "$WS"
 ```
 
-- `show` loads metadata only: title, source, rating attribution, submission/processing status,
-  material count and commands quoting the actual workspace. Its materials are **unverified**;
+- `show` loads metadata only: title, source, category, CWE, this case's CVE/GHSA, external report
+  number, summary, missing information, rating attribution, submission/processing status, material
+  count, the `learning.md` path and commands quoting the actual workspace. Its materials are **unverified**;
   a missing attachment does not hide the overview. Registration receipts still mean all
   required sources have been checked.
 - `read` selects the registered `primary_report` by default, or `translation` explicitly;
   it never guesses by filename or translates content. Multiple matching reports require
   `--material N`; N is the current 1-based position in `materials`, not a durable ID.
-  A number outside the list or from another role is a parameter error.
+  `--material N` without `--report` opens the primary report or a material of any other role; a
+  translation still needs `--report translation`. A number outside the list, or one whose role
+  differs from an explicit `--report`, is a parameter error.
 - In a pipe or with `--raw`, complete UTF-8 text goes to stdout, with no truncation or added final newline. Identifier,
   role, source path and SHA-256 confirmation go to stderr. BOM is an encoding marker;
   terminal/bidirectional controls become visible escapes, while normal Markdown whitespace
@@ -168,6 +196,7 @@ is shown as source text:
 
 - HTML tags, comments, `<!DOCTYPE …>` and placeholders such as `<token>` appear as written;
   they are never interpreted or executed. A `.html`/`.htm` report is shown entirely as source.
+- PoCs, receipts and other roles are shown as source, unless the file is `.md`/`.markdown`.
 - Link definitions such as `[1]: https://…` are kept. Images appear as "alt text (path)",
   and link/image titles are included.
 - A table with a row that has more cells than its header, or with too many columns for the
@@ -203,7 +232,7 @@ returns 1 if any item fails while still showing the entire list. `show` success 
 workspace integrity verdict. `check` retains strict full-workspace checks of source hashes,
 evidence lines and snapshot existence, not Markdown/YAML synchronization.
 
-Note editing commands, a live timeline, interactive intake, search and a web UI remain future work.
+Note editing commands, a live timeline, interactive intake, full-text search and a web UI remain future work.
 
 Submission and processing states are separate; explicit provenance distinguishes user
 instructions from platform receipts. Reference identifiers are not this case's assigned

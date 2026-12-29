@@ -20,8 +20,9 @@ It supports both your own research reports and case studies of published vulnera
 The project currently supports:
 
 - Drafting an intake from an existing report, registering it and assigning a local VA case ID
-- Recording CWE classifications, CVSS ratings and CVE/GHSA identifiers with their sources
-- Reading primary reports and registered translations in the terminal
+- Recording CWE classifications, CVSS 2.0–4.0 ratings and CVE/GHSA identifiers with their sources
+- Listing cases with status and rating, filtered by project, status or keyword
+- Reading primary reports, registered translations and other text materials in the terminal
 - Checking original materials against their recorded SHA-256 hashes
 - Generating case cards, material indexes and timeline snapshots
 - Keeping handwritten learning notes alongside each case
@@ -76,11 +77,15 @@ Private case archives should live outside the public code repository.
 
 ### Install
 
-VulnArc requires **Python 3.12+**. Follow the [installation guide](docs/installation.md) to build and install the CLI.
+VulnArc requires **Python 3.12+** on **macOS or Linux**. Windows is not supported: file locking uses `fcntl`.
+With [uv](https://docs.astral.sh/uv/), one line installs the CLI:
 
 ```bash
-vulnarc --help
+uv tool install git+https://github.com/L1ngSh1/VulnArc
+vulnarc --version
 ```
+
+See the [installation guide](docs/installation.md) for a build with locked dependencies.
 
 ### Register a report
 
@@ -113,6 +118,7 @@ Use the ID from the receipt; `VA-2026-0001` is an example.
 
 ```bash
 vulnarc va list --workspace "$WS"
+vulnarc va list --project example --keyword CWE-79 --workspace "$WS"
 vulnarc va show VA-2026-0001 --workspace "$WS"
 vulnarc va read VA-2026-0001 --workspace "$WS"
 vulnarc va read VA-2026-0001 --report translation --workspace "$WS"
@@ -120,6 +126,7 @@ vulnarc va read VA-2026-0001 --report translation --workspace "$WS"
 
 Terminal output formats headings, paragraphs, tables and code blocks.
 Use `--raw` for plain-text reading; translation requires a registered translation file.
+`va read ID --material N` opens other registered text, such as a PoC or receipt; `va materials` shows the numbers.
 
 To locate and check the supporting materials:
 
@@ -169,7 +176,7 @@ The next interface under consideration is a **keyboard-driven terminal workbench
 a case list beside a reading pane, with views for the overview, report, translation and materials.
 
 The workbench is currently a [design proposal](docs/workbench-design.md), not a shipped feature.
-Search and interactive intake remain future work.
+Full-text search of reports and interactive intake remain future work.
 
 ---
 

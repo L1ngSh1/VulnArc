@@ -21,6 +21,7 @@ from .storage import (
     error_reason,
     metadata_files,
     read_for_update,
+    require_workspace,
     update_record,
 )
 
@@ -375,6 +376,7 @@ def plan_relink(workspace: Path, old: Path, new: Path) -> RelinkPlan:
     old, new = Path(os.path.abspath(old.expanduser())), Path(os.path.abspath(new.expanduser()))
     if old == new:
         raise OptionError("旧位置和新位置相同")
+    require_workspace(workspace)
     prefixes = {old, old.resolve()}  # Registered paths may already have symlinks resolved.
     result = RelinkPlan()
     hashes: dict[Path, str] = {}

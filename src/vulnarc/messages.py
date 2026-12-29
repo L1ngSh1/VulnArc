@@ -35,7 +35,8 @@ RULES = {
         "source_key（来源标识）须以 VA: 开头，例如 VA:项目名:报告名",
     "a primary report is required": "materials 里至少要有一项的 role 是 primary_report（主报告）",
     "CVSS vector/version mismatch":
-        "vector 的开头须与 version 一致，例如 version 为 3.1 时以 CVSS:3.1/ 开头",
+        "vector 须与 version 一致：3.0、3.1、4.0 以 CVSS:版本/ 开头，例如 CVSS:3.1/AV:N/…；"
+        "2.0 直接以 AV: 开头并含 Au:，不带 CVSS: 前缀和括号，例如 AV:N/AC:L/Au:N/C:P/I:P/A:P",
     "duplicate history event id": "history 里有重复的事件编号",
     "correction must reference an earlier history event": "history 的更正事件须指向更早的事件",
 }

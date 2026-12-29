@@ -113,6 +113,14 @@ def workspace_lock(workspace: Path):
             fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
 
+def require_workspace(workspace: Path) -> None:
+    """A mistyped path must not look like an empty workspace."""
+    if not workspace.exists():
+        raise ValueError(f"工作区不存在：{workspace}")
+    if not workspace.is_dir():
+        raise ValueError(f"工作区不是目录：{workspace}")
+
+
 def metadata_files(workspace: Path) -> list[Path]:
     return sorted(
         p
@@ -163,11 +171,44 @@ def unusable_cases(workspace: Path) -> list[str]:
     return problems
 
 
-def require_readable(workspace: Path, kind: str | None) -> None:
-    """A new VA case depends on private cases only; other kinds need every file readable."""
-    problems = unusable_cases(workspace) if kind == "va_case" else load_all(workspace)[1]
+def belongs_to(workspace: Path, path: Path, data: dict[str, Any], kind: str) -> bool:
+    """Whether a readable file is this kind of record, including one whose kind is damaged."""
+    if known_kind(data):
+        return data["kind"] == kind
+    parts = path.relative_to(workspace).parts
+    if kind == "va_case":
+        return parts[:-2] == PRIVATE_CASES and bool(VA_ID.fullmatch(parts[-2]))
+    return kind == "report" and parts[:-2] == ("reports",)
+
+
+def load_records(workspace: Path, kind: str | None = None) -> tuple[list[Any], list[str]]:
+    """Valid records in path order, plus "path: reason" for each damaged file.
+
+    With a kind, readable files of another kind are left out; a file that cannot be read is
+    always reported, because its kind is unknown.
+    """
+    require_workspace(workspace)
+    records, problems = [], []
+    for path in metadata_files(workspace):
+        try:
+            data = load_yaml(path)
+            if kind is None or belongs_to(workspace, path, data, kind):
+                records.append(validate_data(data))
+        except RECORD_ERRORS as exc:
+            problems.append(f"{path}: {error_reason(exc)}")
+    return records, problems
+
+
+def refuse_unreadable(problems: list[str]) -> None:
     if problems:
         raise ValueError("unreadable record blocks this write: " + " | ".join(problems))
+
+
+def require_readable(workspace: Path, kind: str | None) -> None:
+    """A new VA case depends on private cases only; other kinds need every file readable."""
+    refuse_unreadable(
+        unusable_cases(workspace) if kind == "va_case" else load_all(workspace)[1]
+    )
 
 
 def validate_data(data: dict[str, Any]):
@@ -278,6 +319,7 @@ def create_record(
 
 
 def find_record(workspace: Path, record_id: str) -> tuple[Path, dict[str, Any]]:
+    require_workspace(workspace)
     records, unreadable = load_all(workspace)
     matches = [(path, data) for path, data in records if data.get("id") == record_id]
     if len(matches) > 1:
@@ -339,6 +381,7 @@ def update_record(workspace: Path, path: Path, data: dict[str, Any], fingerprint
 
 
 def restore_backup(workspace: Path, backup_id: str) -> Path:
+    require_workspace(workspace)
     workspace = workspace.resolve()
     if len(backup_id) != 32 or any(c not in "0123456789abcdef" for c in backup_id):
         raise ValueError("invalid backup id")

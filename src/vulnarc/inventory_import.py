@@ -11,7 +11,7 @@ import typer
 from .history import event, now
 from .models import Report
 from .reports import Workspace, create_report, error, mapped_status, material, report_app
-from .storage import digest, external_key, load_yaml, metadata_files
+from .storage import digest, external_key, load_all, refuse_unreadable
 
 SCHEMA = "local-vulnarc-planning-v1 (NOT an official VulnArc import schema)"
 
@@ -111,7 +111,9 @@ def preview_inventory(
         ]
         selected = [next(e for e in selected if e["proposed_status"] == s) for s in statuses]
     selected = selected[:limit]
-    existing = [load_yaml(p) for p in metadata_files(workspace)]
+    loaded, unreadable = load_all(workspace)
+    refuse_unreadable(unreadable)
+    existing = [record for _, record in loaded]
     previews = []
     ids, keys, sources = set(), set(), set()
     for entry in selected:

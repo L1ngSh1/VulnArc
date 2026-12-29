@@ -1,6 +1,5 @@
 """Local case registration from a reviewed manifest; never executes report contents."""
 
-import re
 import shlex
 import unicodedata
 from dataclasses import dataclass, field
@@ -25,9 +24,12 @@ from .reading import (
     MaterialError,
     ReportKind,
     SelectionError,
+    command_line,
     inspect_material,
     load_case,
+    main_rating,
     overview_lines,
+    report_kind,
     report_text,
     select_report,
     visible_text,
@@ -39,9 +41,11 @@ from .storage import (
     create_record,
     error_reason,
     load_all,
+    load_records,
     load_yaml,
     metadata_files,
     next_va_number,
+    require_workspace,
     unusable_cases,
     validate_workspace,
 )
@@ -52,6 +56,13 @@ va_app = typer.Typer(
 )
 Workspace = Annotated[Path, typer.Option("--workspace", "-w", help="私有案例工作区")]
 WARNING_LIMIT = 10
+ATTRIBUTIONS = {
+    "reporter": "报告自评",
+    "reporter_alternative": "报告备选",
+    "vendor": "厂商",
+    "nvd": "NVD",
+    "cna": "CNA",
+}
 
 
 def local_year() -> str:
@@ -171,8 +182,8 @@ def new_case_data(details: CaseDetails, fingerprint: str) -> dict:
 def plan_registration(workspace: Path, intake: Path) -> Registration:
     """Every check of a real registration, without writing; other cases only add warnings."""
     details, fingerprint = read_intake(intake)
-    if workspace.exists() and not workspace.is_dir():
-        raise ValueError(f"工作区不是目录：{workspace}")
+    if workspace.exists():
+        require_workspace(workspace)
     problems = unusable_cases(workspace)
     if problems:
         raise ValueError(
@@ -241,10 +252,6 @@ def register_case(workspace: Path, intake: Path) -> tuple[VACase, Path, bool]:
     return apply_registration(workspace, plan_registration(workspace, intake))
 
 
-def clean(text: str) -> str:
-    return re.sub(r"[\x00-\x1f\x7f]", " ", text)
-
-
 def display_width(text: str) -> int:
     return sum(
         0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1
@@ -252,14 +259,12 @@ def display_width(text: str) -> int:
     )
 
 
-def receipt(record: VACase, path: Path, mode="show") -> None:
-    caption = {
-        "created": "已为您分配好 VA 编号",
-        "existing": "已找到原档案 · 未重复分配",
-        "show": "VulnArc 案例卡",
-    }[mode]
-    main = next((r for r in record.ratings if r.attribution == "reporter"), None)
-    rating = f"CVSS {main.version} · {main.score:g} · 报告自评" if main else "CVSS · 待补"
+def receipt(workspace: Path, record: VACase, path: Path, created: bool) -> None:
+    caption = "已为您分配好 VA 编号" if created else "已找到原档案 · 未重复分配"
+    main = main_rating(record)
+    rating = "CVSS · 待补"
+    if main:
+        rating = f"CVSS {main.version} · {main.score:g} · {ATTRIBUTIONS[main.attribution]}"
     status = {
         "unknown": "外部提交待确认",
         "not_submitted": "尚未对外提交",
@@ -287,15 +292,15 @@ def receipt(record: VACase, path: Path, mode="show") -> None:
         "",
         "本地归档完成 · 本次未向外部平台发送",
     ]
-    rows = [clean(row) for row in rows]
+    rows = [visible_text(row) for row in rows]
     width = max(54, max(map(display_width, rows)) + 4)
     typer.echo("╭" + "─" * width + "╮")
     for row in rows:
         space = width - display_width(row)
         typer.echo("│" + " " * (space // 2) + row + " " * (space - space // 2) + "│")
     typer.echo("╰" + "─" * width + "╯")
-    typer.echo(f"案例：{path / 'case.md'}")
-    typer.echo(f"查看：va show {record.id}")
+    typer.echo(f"案例：{visible_text(str(path / 'case.md'))}")
+    typer.echo(f"查看：{command_line(workspace, 'va', 'show', record.id)}")
 
 
 def warn(messages: list[str], title: str = "", limit: int | None = WARNING_LIMIT) -> None:
@@ -322,11 +327,6 @@ def fail(title: str, exc: Exception) -> None:
     lines = [visible_text(line) for line in lines]
     typer.echo(f"{title}：" + ("\n  " if len(lines) > 1 else "") + "\n  ".join(lines), err=True)
     raise typer.Exit(2 if isinstance(exc, OptionError) else 1) from exc
-
-
-def restore_command(workspace: Path, backup: str) -> str:
-    args = ["vulnarc", "restore", backup, "--workspace", str(workspace.resolve())]
-    return visible_text(shlex.join(args))
 
 
 class Purpose(StrEnum):
@@ -399,7 +399,7 @@ def register(
         warn(plan.warnings, "其他记录有问题，不影响本次登记")
         if apply:
             record, path, created = apply_registration(workspace, plan)
-            receipt(record, path, "created" if created else "existing")
+            receipt(workspace, record, path, created)
             return
     except (*RECORD_ERRORS, KeyError) as exc:
         fail("登记未完成", exc)
@@ -409,7 +409,10 @@ def register(
         return
     details = plan.details
     typer.echo("登记预览 · 尚未分配编号 · 零工作区写入")
-    typer.echo(f"项目：{clean(details.project)}\n标题：{clean(details.title)}")
+    if not workspace.exists():
+        target = visible_text(str(workspace.resolve()))
+        typer.echo(f"工作区不存在，--apply 会新建；路径写错了请先更正：{target}")
+    typer.echo(f"项目：{visible_text(details.project)}\n标题：{visible_text(details.title)}")
     for r in details.ratings:
         place = f"第 {r.source.line} 行" if r.source.line else "未注明行号"
         typer.echo(
@@ -466,7 +469,7 @@ def update(
         typer.echo(visible_text(text))
     if backup:
         typer.echo(f"备份：{backup}")
-        typer.echo(f"撤销：{restore_command(workspace, backup)}")
+        typer.echo(f"撤销：{command_line(workspace, 'restore', backup)}")
     else:
         typer.echo("确认写入请添加 --apply")
 
@@ -506,7 +509,7 @@ def relink(
         typer.echo("确认写入请添加 --apply")
         return
     typer.echo(f"已写入 {len(plan.cases) - failed} 个案例，每个案例可单独撤销："
-               f"{restore_command(workspace, '备份编号')}")
+               f"{command_line(workspace, 'restore', '备份编号')}")
     if failed:
         raise typer.Exit(1)
 
@@ -527,17 +530,19 @@ def show(record_id: str, workspace: Workspace):
 def read_report(
     record_id: str,
     workspace: Workspace,
-    report: Annotated[ReportKind, typer.Option("--report", help="主报告或已登记翻译")]
-    = ReportKind.PRIMARY,
-    material: Annotated[int | None, typer.Option("--material", min=1, help="材料清单当前序号")]
-    = None,
+    report: Annotated[ReportKind | None, typer.Option(
+        "--report", help="主报告或已登记翻译；默认 primary",
+    )] = None,
+    material: Annotated[int | None, typer.Option(
+        "--material", min=1, help="材料清单当前序号；单独使用可打开 PoC、回执等其他文本材料",
+    )] = None,
     pretty: Annotated[bool, typer.Option("--pretty", help="强制 Markdown 边框排版")] = False,
     raw: Annotated[bool, typer.Option("--raw", help="只输出原始正文，不排版")] = False,
     width: Annotated[int | None, typer.Option(
         "--width", min=40, max=200, help="指定阅读宽度；默认跟随终端宽度并居中",
     )] = None,
 ):
-    """终端内排版 Markdown，重定向时输出原文；只核对所选报告。"""
+    """终端内排版 Markdown，重定向时输出原文；只核对所选材料。"""
     if pretty and raw:
         typer.echo("选项冲突：--pretty 与 --raw 只能选择一个", err=True)
         raise typer.Exit(2)
@@ -557,7 +562,7 @@ def read_report(
             )
         raise typer.Exit(1) from exc
     if pretty_enabled(pretty=pretty, raw=raw):
-        render_report(record, ref, report, text, width=width)
+        render_report(record, ref, report_kind(ref), text, width=width)
     else:
         typer.echo(f"{record.id} · {visible_text(ref.role)} · SHA-256 已核对", err=True)
         typer.echo(f"原件：{visible_text(ref.path)}", err=True)
@@ -580,29 +585,84 @@ def list_materials(record_id: str, workspace: Workspace):
         typer.echo(f"{number}. {visible_text(ref.role)} · {visible_text(ref.label)}")
         typer.echo(f"   原件：{visible_text(ref.path)}")
         typer.echo(f"   校验：{error or 'SHA-256 已核对'}")
+    other = next((i for i, ref in enumerate(record.materials, 1) if not report_kind(ref)), None)
+    if other:
+        command = command_line(workspace, "va", "read", record.id, "--material", str(other))
+        typer.echo(f"按序号阅读其他文本材料：{command}", err=True)
     if failed:
         raise typer.Exit(1)
 
 
+def rating_text(record: VACase) -> str:
+    main, others = main_rating(record), len(record.ratings) - 1
+    if main is None:
+        return "待补"
+    return f"{main.score:g} ({main.version} {main.attribution})" + (f" +{others}" if others else "")
+
+
+def matches(record: VACase, keywords: list[str]) -> bool:
+    """Reference cases are left out: citing a CVE does not make it this case's identifier."""
+    text = "\n".join([
+        record.id, record.project, record.title, record.category, record.summary,
+        record.external_report_id or "", *record.cwe, *record.assigned_identifiers,
+        *record.legacy_ids,
+    ]).casefold()
+    return all(keyword.casefold() in text for keyword in keywords)
+
+
 @va_app.command("list")
-def list_cases(workspace: Workspace):
-    """编号总账由真实元数据生成，避免额外索引与档案不同步。"""
-    count = 0
-    for path in metadata_files(workspace):
-        data = load_yaml(path)
-        if data.get("kind") == "va_case":
-            record = VACase.model_validate(data)
-            typer.echo(f"{record.id}  {clean(record.project)}  {clean(record.title)}")
-            count += 1
-    typer.echo(f"共 {count} 份 VA 案例；编号不代表厂商确认或 CVE 分配。")
+def list_cases(
+    workspace: Workspace,
+    project: Annotated[str | None, typer.Option(help="项目名包含这段文字，不分大小写")] = None,
+    submission: Annotated[SubmissionStatus | None, typer.Option(help="提交状态")] = None,
+    status: Annotated[ProcessingStatus | None, typer.Option(help="平台处理状态")] = None,
+    keyword: Annotated[list[str] | None, typer.Option(
+        "--keyword", "-k",
+        help="在编号、项目、标题、分类、摘要、CWE、本案编号、外部报告号中查找；重复则须全部符合",
+    )] = None,
+):
+    """编号总账由真实元数据生成，避免额外索引与档案不同步；不搜索报告正文。"""
+    try:
+        records, damaged = load_records(workspace, "va_case")
+    except ValueError as exc:
+        fail("总账未生成", exc)
+    selected = [
+        record for record in records
+        if (not project or project.casefold() in record.project.casefold())
+        and (submission is None or record.submission_status == submission)
+        and (status is None or record.processing_status == status)
+        and matches(record, keyword or [])
+    ]
+    rows = [("编号", "提交状态", "平台处理", "评分", "项目", "标题")] + [
+        (record.id, record.submission_status.value, record.processing_status.value,
+         rating_text(record), visible_text(record.project), visible_text(record.title))
+        for record in selected
+    ]
+    widths = [max(map(display_width, column)) for column in zip(*rows, strict=True)]
+    for row in rows if selected else []:
+        cells = [text + " " * (width - display_width(text))
+                 for text, width in zip(row, widths, strict=True)]
+        typer.echo("  ".join(cells).rstrip())
+    filtered = project or submission or status or keyword
+    typer.echo(
+        (f"符合条件 {len(selected)} 份，" if filtered else "")
+        + f"共 {len(records)} 份 VA 案例；编号不代表厂商确认或 CVE 分配。"
+    )
+    warn(damaged, "以下记录有问题，未列出", limit=None)
+    if damaged:
+        raise typer.Exit(1)
 
 
 @va_app.command("check")
 def check(workspace: Workspace):
     """校验档案结构、材料哈希与引用；不执行报告中的命令。"""
+    try:
+        require_workspace(workspace)
+    except ValueError as exc:
+        fail("校验未完成", exc)
     errors = validate_workspace(workspace)
     if errors:
         for error in errors:
-            typer.echo(error, err=True)
+            typer.echo(visible_text(error), err=True)
         raise typer.Exit(1)
     typer.echo(f"档案校验通过：{len(metadata_files(workspace))} 条记录。")

@@ -9,13 +9,14 @@ import typer
 
 from .history import append_change, event, now
 from .models import ProcessingStatus, Report, SubmissionStatus
+from .reading import visible_text
 from .storage import (
     create_record,
     digest,
     find_record,
-    metadata_files,
-    parse_record,
+    load_records,
     read_for_update,
+    refuse_unreadable,
     update_record,
 )
 from .template_loader import template_text
@@ -230,8 +231,10 @@ def add(
             "missing_information": missing or [],
             "notes": [note] if note else [],
         }
-        similar = [parse_record(p) for p in metadata_files(workspace)]
-        for record in similar:
+        # A first registration may still create the workspace.
+        records, unreadable = load_records(workspace) if workspace.exists() else ([], [])
+        refuse_unreadable(unreadable)
+        for record in records:
             if isinstance(record, Report) and record.title.casefold() == title.casefold():
                 typer.echo(f"提示：标题相同的报告 {record.id}；本次不会自动合并")
         directory = create_report(workspace, data)
@@ -247,23 +250,25 @@ def list_reports(
     status: Annotated[ProcessingStatus | None, typer.Option()] = None,
 ):
     try:
-        for path in metadata_files(workspace):
-            record = parse_record(path)
-            if not isinstance(record, Report):
-                continue
-            if project and record.project != project:
-                continue
-            if status and record.processing_status != status:
-                continue
-            typer.echo(
-                f"{record.id} | {record.project} | {record.title} | "
-                f"{record.channel or 'unknown'} | "
-                f"{record.external_id or '—'} | {record.submission_status.value} | "
-                f"{record.processing_status.value} | {record.updated_at or record.created_at} | "
-                f"缺项：{', '.join(missing_fields(record)) or '无'}"
-            )
-    except (ValueError, OSError) as exc:
+        records, unreadable = load_records(workspace, "report")
+    except ValueError as exc:
         error(exc)
+    for record in records:
+        if project and record.project != project:
+            continue
+        if status and record.processing_status != status:
+            continue
+        columns = [
+            record.id, record.project, record.title, record.channel or "unknown",
+            record.external_id or "—", record.submission_status.value,
+            record.processing_status.value, str(record.updated_at or record.created_at),
+            f"缺项：{', '.join(missing_fields(record)) or '无'}",
+        ]
+        typer.echo(" | ".join(map(visible_text, columns)))
+    for problem in unreadable:
+        typer.echo(f"ERROR {visible_text(problem)}", err=True)
+    if unreadable:
+        raise typer.Exit(1)
 
 
 @report_app.command("show")

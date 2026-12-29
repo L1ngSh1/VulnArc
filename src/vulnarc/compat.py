@@ -23,4 +23,4 @@ def main() -> None:
         if not explicit:
             default = Path.home() / "Workspace/Projects/My-github-projects/VulnArc-Research"
             args += ["--workspace", os.environ.get("VULNARC_WORKSPACE", str(default))]
-    app(args=["va", *args], prog_name="va")
+    app(args=args if args == ["--version"] else ["va", *args], prog_name="va")

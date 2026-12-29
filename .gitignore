@@ -8,3 +8,5 @@ __pycache__/
 build/
 dist/
 *.intake.json
+cases/private/
+.vulnarc/
