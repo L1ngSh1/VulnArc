@@ -10,7 +10,7 @@ This is the canonical maintenance contract for current behavior, not a live-sync
 | `metadata.yaml` | 结构化字段与 append-only history 的正式事实位置。Source of structured fields and append-only history. |
 | `learning.md` | 登记后手写学习笔记；重复登记保留现有内容。Handwritten follow-up notes; identical registration preserves them. |
 | 原报告 / Original report | 正文来源，只引用和校验，不执行、不移动。Body source; referenced and checked, not executed or moved. |
-| 登记 JSON / Intake JSON | 人工审阅后的导入依据，不是另一份持续维护的元数据。Reviewed import input, not a second metadata store. |
+| 登记 JSON / Intake JSON | `va init` 生成草稿，人工审阅后作为导入依据，不是另一份持续维护的元数据。Drafted by `va init`, reviewed, then import input; not a second metadata store. |
 | `case.md`, `materials.md`, `timeline.md` | 登记时生成的快照；不是 YAML/history 的实时视图。Registration snapshots, not live projections of YAML/history. |
 | `learning_notes` | 保留旧数组，用于首次生成学习笔记；不删除字段、不重生成手写内容。Retained initial-import notes, not a replacement for handwritten notes. |
 
@@ -26,6 +26,20 @@ Report 允许相对工作区路径、可选哈希与纯文字依据；VA 的材�
 两者共用底层材料校验，但保留规则差异。VA 校验只核对生成文档存在，不比较快照是否与 YAML 同步。
 原件移动、编辑或删除会使相应校验失败；改过用 `va update`，移动过用 `va relink`。
 Moving, editing or deleting originals fails their checks; repair with `va update` or `va relink`.
+
+## 登记清单 / Intake manifest
+
+- `va init` 只写一个新文件，不覆盖已有文件，不需要工作区，不改原件。路径、哈希、标题来自文件本身；
+  评分、CWE、外部编号等不从正文猜，留空并列出。草稿写出前经过模型校验，可以直接预览。
+- `ratings`、`reference_cases` 的 `source` 没有 path 和 sha256 时，指向主报告；只写了其中一项、
+  或 `type` 不是 `existing_report` 的不会代填。其余依据仍必须有绝对路径和哈希。
+- 读取时哈希统一为小写再校验和计算清单指纹；允许 BOM；重复的 JSON 字段会拒绝，不静默取最后一个。
+- 字段错误的说明集中在 `messages.py`；模型新增跨字段规则时要在 `RULES` 补上中文。
+
+`va init` creates one new file, never overwrites, and guesses nothing from the report body. A rating
+or reference source without path and hash cites the primary report. Hashes are lower-cased before
+validation and fingerprinting, a BOM is accepted, and duplicate JSON keys are refused. Field errors
+are worded in `messages.py`; a new cross-field model rule needs an entry in `RULES`.
 
 ## 登记之后的更新 / Updating registered cases
 

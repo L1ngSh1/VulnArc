@@ -16,6 +16,7 @@ import yaml
 from pydantic import ValidationError
 
 from .materials import material_problem, verify_case_materials
+from .messages import validation_problems
 from .models import Experiment, Finding, Hypothesis, Pattern, PublicCase, Report, Target, VACase
 
 MODELS = {
@@ -123,9 +124,7 @@ def metadata_files(workspace: Path) -> list[Path]:
 def error_reason(exc: Exception) -> str:
     """One line per problem source; parser and model errors otherwise span many lines."""
     if isinstance(exc, ValidationError):
-        return "; ".join(
-            f"{'.'.join(map(str, e['loc'])) or 'record'}: {e['msg']}" for e in exc.errors()
-        )
+        return "；".join(validation_problems(exc))
     return " ".join(str(exc).split())
 
 

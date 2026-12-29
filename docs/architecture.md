@@ -16,7 +16,8 @@ preview, and applies each record separately. Report counts never enter research 
 
 VA cases and RPT reports remain independent; see the [maintenance contract](maintenance.md).
 `materials.py` owns shared path, SHA-256 and evidence-line checks without Typer dependencies.
-Storage calls that module directly, not the VA CLI. Report's relative paths/optional hashes
+Storage calls that module directly, not the VA CLI. `intake.py` drafts and reads intake manifests and
+`messages.py` words model errors, both without Typer. Report's relative paths/optional hashes
 and VA's absolute paths/required hashes remain distinct. Registration documents are snapshots;
 handwritten learning notes are preserved. See [installation](installation.md) for the single
 maintained source and installed command; dated delivery directories are historical only.

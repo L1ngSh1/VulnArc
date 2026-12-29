@@ -19,7 +19,7 @@ VulnArc 希望把这些资料整理成可以随时回看的案例，既用于归
 
 目前支持：
 
-- 登记已有报告，分配独立的 VA 案例编号
+- 从已有报告生成登记清单，分配独立的 VA 案例编号
 - 记录 CWE 分类、CVSS 评分及 CVE/GHSA 编号，并保留来源依据
 - 在终端阅读主报告和已登记翻译
 - 通过 SHA-256 核对原始材料是否发生变化
@@ -37,7 +37,7 @@ VA 是本地档案编号。实际获配的外部编号与学习时引用的历�
 已有报告与相关材料
 │
 ▼
-人工审阅的 JSON 登记清单
+va init 生成 JSON 清单草稿 → 人工审阅
 │
 ▼
 预览 → 确认登记
@@ -83,10 +83,14 @@ vulnarc --help
 
 ### 登记一份报告
 
-第一次使用可以先跑[完整示例](../va-intake-example.md)：它会生成一份虚构报告和可用的 JSON 清单。
-换成自己的资料时，先审阅清单中的原件、评分与来源信息。
+第一次使用可以先跑[完整示例](../va-intake-example.md)：用一份虚构报告走完全程。
+换成自己的资料时，先从报告生成清单草稿，路径、哈希和标题会自动填好：
 
-将下面的路径替换为你的私有工作区和清单文件，先查看预览：
+```bash
+vulnarc va init /absolute/path/to/report.md --output /absolute/path/to/intake.json
+```
+
+打开清单，核对建议值，补上分类、摘要、CWE 和评分。然后换成你的私有工作区，先查看预览：
 
 ```bash
 WS="/absolute/path/to/VulnArc-Research"
@@ -134,6 +138,8 @@ vulnarc va check --workspace "$WS"
 VulnArc/
 ├── src/vulnarc/      # 命令行入口与应用逻辑
 │   ├── va.py        # VA 登记与查询命令
+│   ├── intake.py    # 登记清单的生成与读取
+│   ├── messages.py  # 字段错误的中文说明
 │   ├── maintain.py  # 已登记案例的更新与重新关联
 │   ├── reading.py   # 报告选择与校验后读取
 │   ├── display.py   # 终端阅读排版

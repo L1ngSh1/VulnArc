@@ -4,6 +4,7 @@ Use the [release installation](installation.md). `vulnarc va` is the formal comm
 `va` is its compatibility shortcut. A VA identifier is internal, not a CVE or vendor acceptance.
 
 ```bash
+vulnarc va init /absolute/path/to/report.md --output /absolute/path/to/reviewed-intake.json
 vulnarc va register /absolute/path/to/reviewed-intake.json --workspace /absolute/path/to/private-workspace
 vulnarc va register /absolute/path/to/reviewed-intake.json --workspace /absolute/path/to/private-workspace --apply
 vulnarc va list --workspace /absolute/path/to/private-workspace
@@ -11,7 +12,7 @@ vulnarc va show VA-2026-0001 --workspace /absolute/path/to/private-workspace
 vulnarc va check --workspace /absolute/path/to/private-workspace
 ```
 
-Prepare and review the intake JSON, preview, then apply. IDs are announced only after the
+Draft the intake JSON with `va init`, review it, preview, then apply. IDs are announced only after the
 record is persisted, reopened and source hashes are checked. An identical repeat reuses
 the ID without replacing handwritten notes or later updates. Changed intake is not an
 overwrite; use `va update`. The preview runs the same checks as `--apply`. Problems in other
@@ -23,6 +24,63 @@ or deleted IDs are not reused; gaps are allowed. The allocation year uses Asia/S
 `learning.md` is for handwritten follow-up notes; `learning_notes` remains initial-import
 content. The original report supplies the body, and reviewed JSON supplies import input.
 Read the [maintenance contract](maintenance.md) for VA/RPT rules and distinct counts.
+
+## Draft the manifest from a report: va init
+
+Paths and hashes are never typed by hand. The draft is created in the current directory:
+
+```bash
+WS="/absolute/path/to/private workspace"
+vulnarc va init /absolute/path/to/report.md --translation /absolute/path/to/report.zh.md --add poc=/absolute/path/to/poc.py
+# Open report.intake.json, review and complete it, then preview and register:
+vulnarc va register report.intake.json --workspace "$WS"
+vulnarc va register report.intake.json --workspace "$WS" --apply
+```
+
+- Filled in: absolute path and SHA-256 of every material. The title is the first level-one heading
+  of the primary report, or the file name (with a warning) if there is none.
+- Suggestions to review: `project` is the report's folder name (`--project` sets it), `source_key`
+  combines project and file name, `purpose` is `own_research` (`--purpose study` for case studies).
+- Never guessed: ratings, CWE, CVE/GHSA, category, summary and versions stay empty. `init` and the
+  registration preview list what is still missing.
+- `--translation` and `--add ROLE=PATH` can be repeated. `--output` sets the location; an existing
+  file is never overwritten.
+- `init` creates only this file. It needs no workspace, registers nothing and leaves the report alone.
+
+What to write in the manifest:
+
+| Field | Value |
+| --- | --- |
+| `project`, `title` | Text, not empty |
+| `purpose` | `own_research` or `study` |
+| `source_key` | Starts with `VA:`, unique per report, fixed after registration |
+| `category`, `summary` | Text |
+| `cwe` | For example `["CWE-79"]` |
+| `ratings` | See below; `version` is `3.1` or `4.0`; `attribution` is `reporter`, `reporter_alternative` or `vendor` |
+| `assigned_identifiers` | Only CVE/GHSA identifiers assigned to this case |
+| `reference_cases` | Cited past cases, for example `[{"identifier": "CVE-2020-0001", "source": {"line": 30}}]` |
+| `reported_versions`, `learning_notes`, `missing_information`, `legacy_ids` | Lists of text, may stay empty |
+| `submission_status` and other status fields | Keep the defaults; use `va update` after registration |
+
+```json
+"ratings": [
+  {
+    "version": "3.1",
+    "score": 5.4,
+    "vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:C/C:L/I:L/A:N",
+    "attribution": "reporter",
+    "source": {"line": 12}
+  }
+]
+```
+
+A `source` with only `line` means that line of the primary report; registration adds the path and
+hash. A source in another file needs `type`, `path` and `sha256`. Project, title, category, summary,
+CWE and ratings cannot be changed with `va update` later, so complete them before registering.
+
+Errors name each field, what is wrong and the allowed values (in Chinese). If the report was edited
+after `init`, registration refuses and prints the old and new hash: review the edit, then replace the
+old value everywhere in the manifest. Uppercase hashes and JSON with a BOM are accepted.
 
 ## Update a registered case
 

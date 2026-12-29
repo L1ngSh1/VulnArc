@@ -5,6 +5,7 @@ VA 是内部案例编号，不等于 CVE，也不表示厂商已接受。
 安装见[统一安装说明](../installation.md)；维护职责见[统一约定](../maintenance.md)。
 
 ```bash
+vulnarc va init /absolute/path/to/report.md --output /absolute/path/to/reviewed-intake.json
 vulnarc va register /absolute/path/to/reviewed-intake.json --workspace /absolute/path/to/private-workspace
 vulnarc va register /absolute/path/to/reviewed-intake.json --workspace /absolute/path/to/private-workspace --apply
 vulnarc va list --workspace /absolute/path/to/private-workspace
@@ -12,11 +13,63 @@ vulnarc va show VA-2026-0001 --workspace /absolute/path/to/private-workspace
 vulnarc va check --workspace /absolute/path/to/private-workspace
 ```
 
-先整理 JSON 清单，再预览，再 `--apply`。成功落盘、重新读取并核对原件哈希后才显示分配回执。
+先用 `va init` 生成清单并核对，再预览，再 `--apply`。成功落盘、重新读取并核对原件哈希后才显示分配回执。
 同一份清单重复登记复用原编号，不覆盖手写笔记和之后的更新；清单内容变化时拒绝，改用 `va update`。
 预览执行与 `--apply` 相同的检查。其他案例的问题只在 stderr 警告；`cases/private` 下无法解析的记录
 仍会阻止登记，并指出是哪个文件。
 失败或删除后的编号不回收，允许跳号。年度使用 Asia/Shanghai。
+
+## 从报告生成清单：va init
+
+不用手写路径和哈希。在哪个文件夹运行，草稿就生成在哪里：
+
+```bash
+WS="/absolute/path/to/private workspace"
+vulnarc va init /absolute/path/to/报告.md --translation /absolute/path/to/报告.zh.md --add poc=/absolute/path/to/poc.py
+# 打开 报告.intake.json 核对、补全，再预览和登记：
+vulnarc va register 报告.intake.json --workspace "$WS"
+vulnarc va register 报告.intake.json --workspace "$WS" --apply
+```
+
+- 自动填：全部材料的绝对路径和 SHA-256；标题取主报告的第一个一级标题，没有就用文件名并提示。
+- 建议值，请核对：`project` 取报告所在文件夹名（`--project` 可指定），`source_key` 由项目名和文件名组成，
+  `purpose` 默认 `own_research`（学习已公开案例用 `--purpose study`）。
+- 不猜：评分、CWE、CVE/GHSA、分类、摘要、版本都留空；`init` 和登记预览会列出还缺什么。
+- `--translation` 和 `--add 角色=路径` 可重复；`--output` 指定清单位置，已有文件不会被覆盖。
+- `init` 只生成这一个文件，不需要工作区，不登记，也不修改报告。
+
+清单各项的写法：
+
+| 字段 | 写什么 |
+| --- | --- |
+| `project`、`title` | 文字，不能为空 |
+| `purpose` | `own_research` 自己的研究，`study` 学习 |
+| `source_key` | 以 `VA:` 开头，每份报告不同；登记后不可改 |
+| `category`、`summary` | 分类和摘要，文字 |
+| `cwe` | 例如 `["CWE-79"]` |
+| `ratings` | 见下方示例；`version` 为 `3.1`、`4.0`；`attribution` 为 `reporter`、`reporter_alternative`、`vendor` |
+| `assigned_identifiers` | 只写本案获配的 CVE/GHSA |
+| `reference_cases` | 引用的历史案例，例如 `[{"identifier": "CVE-2020-0001", "source": {"line": 30}}]` |
+| `reported_versions`、`learning_notes`、`missing_information`、`legacy_ids` | 文字列表，可留空 |
+| `submission_status` 等状态字段 | 建议保持默认，登记后用 `va update` 改 |
+
+```json
+"ratings": [
+  {
+    "version": "3.1",
+    "score": 5.4,
+    "vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:C/C:L/I:L/A:N",
+    "attribution": "reporter",
+    "source": {"line": 12}
+  }
+]
+```
+
+`source` 只写 `line` 时指主报告的那一行，登记时自动补上路径和哈希；依据在别的文件里，就要写全
+`type`、`path`、`sha256`。项目、标题、分类、摘要、CWE 和评分在登记后不能用 `va update` 改，请在登记前补好。
+
+清单有错时，会逐条说明是哪个字段、错在哪、允许什么值。生成清单后又改了报告，登记会拒绝并给出
+新旧两个哈希；核对改动后，在清单里把旧值全部替换成新值即可。大写哈希和带 BOM 的 JSON 可以直接使用。
 
 ## 五件套
 
@@ -135,7 +188,7 @@ vulnarc va read VA-2026-0001 --raw --workspace "$WS"
 
 ## 当前边界与后续升级
 
-- 当前支持人工审阅后的 JSON 导入、编号、概览、完整正文阅读、材料列表与哈希校验、登记后更新与重新关联；还没有交互向导。
+- 当前支持从报告生成清单草稿、人工审阅后的 JSON 导入、编号、概览、完整正文阅读、材料列表与哈希校验、登记后更新与重新关联；还没有交互向导。
 - 当前链接原始材料的绝对路径。编辑原件后用 `va update`，移动后用 `va relink`，两者都留记录。
 - 不上传外部平台，不运行报告命令，不联网查验漏洞。
 - 笔记编辑命令、统一实时时间线、交互登记、检索与网页均尚未实现。

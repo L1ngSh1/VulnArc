@@ -1,11 +1,11 @@
 """Local case registration from a reviewed manifest; never executes report contents."""
 
-import json
 import re
 import shlex
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 from zoneinfo import ZoneInfo
@@ -16,8 +16,10 @@ from pydantic import ValidationError
 
 from .display import pretty_enabled, render_report
 from .history import event, now
-from .maintain import Basis, OptionError, plan_relink, plan_update, store
+from .intake import draft_case, open_fields, read_intake, source_problems, write_draft
+from .maintain import Basis, OptionError, parse_pair, plan_relink, plan_update, store
 from .materials import verify_case_materials as verify_materials
+from .messages import validation_problems
 from .models import CaseDetails, ProcessingStatus, SubmissionStatus, VACase
 from .reading import (
     MaterialError,
@@ -35,7 +37,6 @@ from .storage import (
     RECORD_ERRORS,
     contained,
     create_record,
-    digest,
     error_reason,
     load_all,
     load_yaml,
@@ -50,23 +51,11 @@ va_app = typer.Typer(
     no_args_is_help=True,
 )
 Workspace = Annotated[Path, typer.Option("--workspace", "-w", help="私有案例工作区")]
-INTAKE_SCHEMA = "vulnarc-case-intake-v1"
 WARNING_LIMIT = 10
 
 
 def local_year() -> str:
     return str(datetime.now(ZoneInfo("Asia/Shanghai")).year)
-
-
-def read_intake(path: Path) -> tuple[CaseDetails, str]:
-    document = json.loads(path.read_text(encoding="utf-8"))
-    if set(document) != {"schema", "case"} or document["schema"] != INTAKE_SCHEMA:
-        raise ValueError("unknown case intake schema")
-    details = CaseDetails.model_validate(document["case"])
-    fingerprint = digest(
-        json.dumps(details.model_dump(mode="json"), ensure_ascii=False, sort_keys=True).encode()
-    )
-    return details, fingerprint
 
 
 def link(path: str, label: str) -> str:
@@ -197,7 +186,9 @@ def plan_registration(workspace: Path, intake: Path) -> Registration:
         if data.get("kind") != "va_case" or data.get("intake_sha256") != fingerprint:
             raise ValueError(
                 f"source already registered with different data; no overwrite。"
-                f"来源 {details.source_key} 已登记为 {found}；修改已登记案例请用 va update {found}"
+                f"来源 {details.source_key} 已登记为 {found}；"
+                f"修改已登记案例请用 va update {found}；"
+                "如果这是另一份报告，请把清单的 source_key 改成不同的值"
             )
         record = VACase.model_validate(data)
         try:
@@ -213,7 +204,9 @@ def plan_registration(workspace: Path, intake: Path) -> Registration:
         plan.existing = record, path.parent
         break
     if plan.existing is None:
-        verify_materials(details)
+        problems = source_problems(details)
+        if problems:
+            raise ValueError("\n".join(problems))
         root, year = workspace.resolve(), local_year()
         number = next_va_number(root, year)[2]
         candidate = new_case_data(details, fingerprint) | {"id": f"VA-{year}-{number:04d}"}
@@ -315,17 +308,83 @@ def warn(messages: list[str], title: str = "", limit: int | None = WARNING_LIMIT
         typer.echo(f"  另有 {len(messages) - limit} 条，运行 va check 查看全部", err=True)
 
 
+def problem_text(exc: Exception) -> str:
+    return error_reason(exc) if isinstance(exc, ValidationError) else str(exc)
+
+
 def fail(title: str, exc: Exception) -> None:
-    lines = [" ".join(line.split()) for line in str(exc).split("\n")]
-    if isinstance(exc, (ValidationError, yaml.YAMLError)):
+    if isinstance(exc, ValidationError):
+        lines = validation_problems(exc)
+    elif isinstance(exc, yaml.YAMLError):
         lines = [error_reason(exc)]
-    typer.echo(f"{title}：" + "\n".join(visible_text(line) for line in lines), err=True)
+    else:
+        lines = str(exc).split("\n")
+    lines = [visible_text(line) for line in lines]
+    typer.echo(f"{title}：" + ("\n  " if len(lines) > 1 else "") + "\n  ".join(lines), err=True)
     raise typer.Exit(2 if isinstance(exc, OptionError) else 1) from exc
 
 
 def restore_command(workspace: Path, backup: str) -> str:
     args = ["vulnarc", "restore", backup, "--workspace", str(workspace.resolve())]
     return visible_text(shlex.join(args))
+
+
+class Purpose(StrEnum):
+    OWN = "own_research"
+    STUDY = "study"
+
+
+def echo_open_fields(details: CaseDetails) -> None:
+    missing = open_fields(details)
+    if missing:
+        typer.echo("还缺（没有依据的留空，不要猜；除 CVE/GHSA 外，登记后不能再补）：")
+        for text in missing:
+            typer.echo(f"  - {text}")
+
+
+@va_app.command("init")
+def init(
+    report: Annotated[Path, typer.Argument(metavar="主报告", help="已有的报告文件，例如 报告.md")],
+    translation: Annotated[
+        list[Path] | None, typer.Option("--translation", help="翻译文件，可重复")
+    ] = None,
+    add: Annotated[
+        list[str] | None,
+        typer.Option(metavar="角色=路径", help="其他材料，例如 poc=poc.py，可重复"),
+    ] = None,
+    project: Annotated[str | None, typer.Option(help="项目名；默认取报告所在文件夹名")] = None,
+    purpose: Annotated[
+        Purpose, typer.Option(help="own_research 自己的研究；study 学习已公开的案例")
+    ] = Purpose.OWN,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="清单位置；默认是当前文件夹的 <报告名>.intake.json"),
+    ] = None,
+):
+    """从报告生成登记清单草稿：自动填路径、哈希和标题。不登记，不覆盖已有文件。"""
+    try:
+        additions = [("translation", path) for path in translation or []]
+        for value in add or []:
+            role, name = parse_pair(value, "--add", "角色=路径（例如 poc=poc.py）")
+            additions.append((role, Path(name)))
+        draft = draft_case(report, additions, project=project, purpose=purpose.value)
+        path = write_draft(output or Path(f"{report.stem}.intake.json"), draft.details)
+    except RECORD_ERRORS as exc:
+        fail("清单未生成", exc)
+    warn(draft.warnings)
+    details = draft.details
+    typer.echo(f"已生成清单草稿：{visible_text(str(path))}")
+    typer.echo(f"项目：{visible_text(details.project)}{'' if project else '（建议值）'}")
+    typer.echo(f"标题：{visible_text(details.title)}")
+    typer.echo(f"用途：{details.purpose}")
+    typer.echo(f"来源标识：{visible_text(details.source_key)}（建议值）")
+    typer.echo(f"材料：{len(details.materials)} 份，路径和 SHA-256 已填")
+    for ref in details.materials:
+        typer.echo(f"  - {visible_text(ref.role)} · {visible_text(ref.path)}")
+    echo_open_fields(details)
+    command = shlex.join(["vulnarc", "va", "register", str(path), "--workspace"])
+    typer.echo("请打开清单核对并补全，项目、标题和来源标识登记后也不能再改。然后预览：")
+    typer.echo(f"  {visible_text(command)} 私有工作区路径")
 
 
 @va_app.command("register")
@@ -351,7 +410,15 @@ def register(
     details = plan.details
     typer.echo("登记预览 · 尚未分配编号 · 零工作区写入")
     typer.echo(f"项目：{clean(details.project)}\n标题：{clean(details.title)}")
-    typer.echo(f"材料：{len(details.materials)} 份\n本地确认登记请添加 --apply")
+    for r in details.ratings:
+        place = f"第 {r.source.line} 行" if r.source.line else "未注明行号"
+        typer.echo(
+            f"评分：CVSS {r.version} · {r.score:g} · {r.attribution}"
+            f" · 依据 {visible_text(r.source.path)} {place}"
+        )
+    typer.echo(f"材料：{len(details.materials)} 份")
+    echo_open_fields(details)
+    typer.echo("本地确认登记请添加 --apply")
 
 
 @va_app.command("update")
@@ -452,7 +519,7 @@ def show(record_id: str, workspace: Workspace):
         for line in overview_lines(record, path, workspace):
             typer.echo(line)
     except (ValueError, OSError, yaml.YAMLError) as exc:
-        typer.echo(f"查阅未完成：{visible_text(str(exc))}", err=True)
+        typer.echo(f"查阅未完成：{visible_text(problem_text(exc))}", err=True)
         raise typer.Exit(1) from exc
 
 
@@ -482,7 +549,7 @@ def read_report(
         typer.echo(str(exc), err=True)
         raise typer.Exit(2) from exc
     except (ValueError, OSError, yaml.YAMLError) as exc:
-        typer.echo(f"阅读未完成：{visible_text(str(exc))}", err=True)
+        typer.echo(f"阅读未完成：{visible_text(problem_text(exc))}", err=True)
         if isinstance(exc, MaterialError):
             typer.echo(
                 f"原件改过：核对后运行 va update {record_id}；移动过：运行 va relink 旧位置 新位置",
@@ -503,7 +570,7 @@ def list_materials(record_id: str, workspace: Workspace):
     try:
         _, record = load_case(workspace, record_id)
     except (ValueError, OSError, yaml.YAMLError) as exc:
-        typer.echo(f"材料查询未完成：{visible_text(str(exc))}", err=True)
+        typer.echo(f"材料查询未完成：{visible_text(problem_text(exc))}", err=True)
         raise typer.Exit(1) from exc
     typer.echo(f"{record.id} · 材料 {len(record.materials)} 份（当前序号，从 1 开始）")
     failed = False

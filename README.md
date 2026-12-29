@@ -19,7 +19,7 @@ It supports both your own research reports and case studies of published vulnera
 
 The project currently supports:
 
-- Registering existing reports and assigning local VA case IDs
+- Drafting an intake from an existing report, registering it and assigning a local VA case ID
 - Recording CWE classifications, CVSS ratings and CVE/GHSA identifiers with their sources
 - Reading primary reports and registered translations in the terminal
 - Checking original materials against their recorded SHA-256 hashes
@@ -37,7 +37,7 @@ Registration does not submit a report to a vendor or assign a CVE.
 Existing report and supporting materials
 │
 ▼
-Reviewed intake JSON
+va init drafts the intake JSON → You review it
 │
 ▼
 Preview → Confirm registration
@@ -84,10 +84,15 @@ vulnarc --help
 
 ### Register a report
 
-For a first run, use the [complete example](docs/va-intake-example.md): it creates a fictional report and a working intake JSON.
-For your own materials, review the intake before registering it.
+For a first run, use the [complete example](docs/va-intake-example.md): it walks through the whole flow with a fictional report.
+For your own materials, draft the intake from the report. Paths, hashes and the title are filled in:
 
-Replace the paths below with your private workspace and intake file. Preview first:
+```bash
+vulnarc va init /absolute/path/to/report.md --output /absolute/path/to/intake.json
+```
+
+Open the intake, review the suggestions and add category, summary, CWE and ratings.
+Then use your private workspace and preview first:
 
 ```bash
 WS="/absolute/path/to/VulnArc-Research"
@@ -136,6 +141,8 @@ See the [VA guide](docs/va-quickstart.md) for details.
 VulnArc/
 ├── src/vulnarc/      # CLI and application logic
 │   ├── va.py        # Case registration and VA commands
+│   ├── intake.py    # Intake drafts and intake reading
+│   ├── messages.py  # Readable field errors
 │   ├── maintain.py  # Updates and relinking of registered cases
 │   ├── reading.py   # Report selection and verified text reading
 │   ├── display.py   # Terminal report layout
