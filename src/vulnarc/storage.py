@@ -4,6 +4,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import tempfile
 from contextlib import contextmanager
@@ -15,6 +16,7 @@ import yaml
 from pydantic import ValidationError
 
 from .materials import material_problem, verify_case_materials
+from .messages import validation_problems
 from .models import Experiment, Finding, Hypothesis, Pattern, PublicCase, Report, Target, VACase
 
 MODELS = {
@@ -29,6 +31,10 @@ MODELS = {
 }
 TOOL_DIR = ".vulnarc"
 IGNORED = {".git", ".venv", ".codex-transaction", TOOL_DIR}
+PRIVATE_CASES = ("cases", "private")
+VA_ID = re.compile(r"VA-[0-9]{4}-[0-9]{4,}")
+VA_IDENTITY = ("source_key", "created_at", "intake_sha256")
+RECORD_ERRORS = (ValueError, yaml.YAMLError, OSError)
 
 
 def digest(content: bytes) -> str:
@@ -107,6 +113,14 @@ def workspace_lock(workspace: Path):
             fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
 
+def require_workspace(workspace: Path) -> None:
+    """A mistyped path must not look like an empty workspace."""
+    if not workspace.exists():
+        raise ValueError(f"工作区不存在：{workspace}")
+    if not workspace.is_dir():
+        raise ValueError(f"工作区不是目录：{workspace}")
+
+
 def metadata_files(workspace: Path) -> list[Path]:
     return sorted(
         p
@@ -115,9 +129,91 @@ def metadata_files(workspace: Path) -> list[Path]:
     )
 
 
+def error_reason(exc: Exception) -> str:
+    """One line per problem source; parser and model errors otherwise span many lines."""
+    if isinstance(exc, ValidationError):
+        return "；".join(validation_problems(exc))
+    return " ".join(str(exc).split())
+
+
+def load_all(workspace: Path) -> tuple[list[tuple[Path, dict[str, Any]]], list[str]]:
+    """Every readable metadata mapping, plus "path: reason" for each file that is not one."""
+    records, unreadable = [], []
+    for path in metadata_files(workspace):
+        try:
+            records.append((path, load_yaml(path)))
+        except RECORD_ERRORS as exc:
+            unreadable.append(f"{path}: {error_reason(exc)}")
+    return records, unreadable
+
+
+def known_kind(data: dict[str, Any]) -> bool:
+    return isinstance(data.get("kind"), str) and data["kind"] in MODELS
+
+
+def unusable_cases(workspace: Path) -> list[str]:
+    """Private case records that cannot be trusted for ID/source uniqueness.
+
+    Only cases/private/<folder>/metadata.yaml is a record position. Files without a known kind
+    belong to something else (such as a cloned PoC), unless the folder itself is a VA ID.
+    """
+    problems = []
+    for path in metadata_files(workspace):
+        parts = path.relative_to(workspace).parts
+        if parts[:2] != PRIVATE_CASES or len(parts) != 4:
+            continue
+        try:
+            data = load_yaml(path)
+            if known_kind(data) or VA_ID.fullmatch(parts[2]):
+                validate_data(data)
+        except RECORD_ERRORS as exc:
+            problems.append(f"{path}: {error_reason(exc)}")
+    return problems
+
+
+def belongs_to(workspace: Path, path: Path, data: dict[str, Any], kind: str) -> bool:
+    """Whether a readable file is this kind of record, including one whose kind is damaged."""
+    if known_kind(data):
+        return data["kind"] == kind
+    parts = path.relative_to(workspace).parts
+    if kind == "va_case":
+        return parts[:-2] == PRIVATE_CASES and bool(VA_ID.fullmatch(parts[-2]))
+    return kind == "report" and parts[:-2] == ("reports",)
+
+
+def load_records(workspace: Path, kind: str | None = None) -> tuple[list[Any], list[str]]:
+    """Valid records in path order, plus "path: reason" for each damaged file.
+
+    With a kind, readable files of another kind are left out; a file that cannot be read is
+    always reported, because its kind is unknown.
+    """
+    require_workspace(workspace)
+    records, problems = [], []
+    for path in metadata_files(workspace):
+        try:
+            data = load_yaml(path)
+            if kind is None or belongs_to(workspace, path, data, kind):
+                records.append(validate_data(data))
+        except RECORD_ERRORS as exc:
+            problems.append(f"{path}: {error_reason(exc)}")
+    return records, problems
+
+
+def refuse_unreadable(problems: list[str]) -> None:
+    if problems:
+        raise ValueError("unreadable record blocks this write: " + " | ".join(problems))
+
+
+def require_readable(workspace: Path, kind: str | None) -> None:
+    """A new VA case depends on private cases only; other kinds need every file readable."""
+    refuse_unreadable(
+        unusable_cases(workspace) if kind == "va_case" else load_all(workspace)[1]
+    )
+
+
 def validate_data(data: dict[str, Any]):
     kind = data.get("kind")
-    if kind not in MODELS:
+    if not known_kind(data):
         raise ValueError(f"unknown record kind: {kind!r}")
     return MODELS[kind].model_validate(data)
 
@@ -126,30 +222,36 @@ def parse_record(path: Path):
     return validate_data(load_yaml(path))
 
 
-def next_id(workspace: Path, prefix: str, target: str) -> str:
-    import re
-
-    if prefix == "VA":
-        if not re.fullmatch(r"[0-9]{4}", target):
-            raise ValueError("VA year must be four digits")
-        ledger = contained(workspace, workspace / TOOL_DIR / "va-sequence.json")
+def next_va_number(workspace: Path, year: str) -> tuple[Path, dict[str, int], int]:
+    """Read-only: the ledger, its values and the number the next VA case would receive."""
+    if not re.fullmatch(r"[0-9]{4}", year):
+        raise ValueError("VA year must be four digits")
+    ledger = contained(workspace, workspace / TOOL_DIR / "va-sequence.json")
+    try:
         values = json.loads(ledger.read_text()) if ledger.exists() else {}
-        stem = f"VA-{target}-"
-        used = [
-            int(load_yaml(p)["id"][len(stem) :])
-            for p in metadata_files(workspace)
-            if re.fullmatch(re.escape(stem) + r"[0-9]{4,}", str(load_yaml(p).get("id", "")))
-        ]
-        number = max([values.get(target, 0), *used]) + 1
+        last = int(values.get(year, 0))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise ValueError(f"unreadable VA sequence ledger {ledger}: {exc}") from exc
+    stem = f"VA-{year}-"
+    names = [str(data.get("id", "")) for _, data in load_all(workspace)[0]]
+    folder = workspace.joinpath(*PRIVATE_CASES)
+    names += [p.name for p in folder.iterdir()] if folder.is_dir() else []
+    used = [int(n[len(stem) :]) for n in names if VA_ID.fullmatch(n) and n.startswith(stem)]
+    return ledger, values, max([last, *used]) + 1
+
+
+def next_id(workspace: Path, prefix: str, target: str) -> str:
+    if prefix == "VA":
+        ledger, values, number = next_va_number(workspace, target)
         values[target] = number
         # Reservations survive a failed write/deletion; gaps are allowed, reuse is not.
         atomic_write(ledger, (json.dumps(values, sort_keys=True) + "\n").encode())
-        return f"{stem}{number:04d}"
+        return f"VA-{target}-{number:04d}"
     component = re.sub(r"[^A-Z0-9]+", "-", target.upper()).strip("-") or "LOCAL"
     stem = f"{prefix}-{component}-"
     used = []
-    for path in metadata_files(workspace):
-        value = load_yaml(path).get("id", "")
+    for _, data in load_all(workspace)[0]:
+        value = str(data.get("id", ""))
         if value.startswith(stem) and value[len(stem) :].isdigit():
             used.append(int(value[len(stem) :]))
     return f"{stem}{max(used, default=0) + 1:03d}"
@@ -162,10 +264,9 @@ def external_key(data: dict[str, Any]) -> tuple[str, str] | None:
 
 
 def check_unique(workspace: Path, data: dict[str, Any], exclude: Path | None = None) -> None:
-    for path in metadata_files(workspace):
+    for path, old in load_all(workspace)[0]:
         if exclude is not None and path.resolve() == exclude.resolve():
             continue
-        old = load_yaml(path)
         if old.get("id") == data["id"]:
             raise ValueError(f"duplicate id {data['id']}; existing record: {path}")
         if external_key(data) and external_key(data) == external_key(old):
@@ -190,6 +291,7 @@ def create_record(
     if data.get("id") is not None:
         validate_data(data)
     with workspace_lock(workspace):
+        require_readable(workspace, data.get("kind"))
         if data.get("id") is None:
             data["id"] = next_id(workspace, prefix or "REC", target)
         validate_data(data)
@@ -217,15 +319,14 @@ def create_record(
 
 
 def find_record(workspace: Path, record_id: str) -> tuple[Path, dict[str, Any]]:
-    matches = []
-    for path in metadata_files(workspace):
-        data = load_yaml(path)
-        if data.get("id") == record_id:
-            matches.append((path, data))
+    require_workspace(workspace)
+    records, unreadable = load_all(workspace)
+    matches = [(path, data) for path, data in records if data.get("id") == record_id]
     if len(matches) > 1:
         raise ValueError(f"duplicate id {record_id}; repair ambiguity before updating")
     if not matches:
-        raise FileNotFoundError(f"record not found: {record_id}")
+        hint = "; unreadable: " + " | ".join(unreadable) if unreadable else ""
+        raise FileNotFoundError(f"record not found: {record_id}{hint}")
     return matches[0]
 
 
@@ -269,11 +370,18 @@ def update_record(workspace: Path, path: Path, data: dict[str, Any], fingerprint
         old_history = old.get("history", [])
         if data.get("history", [])[: len(old_history)] != old_history:
             raise ValueError("history is append-only; add a correction event")
-        check_unique(workspace, data, exclude=path)
+        if old.get("kind") == "va_case":
+            # A fixed identity cannot create a duplicate, so other files need not be readable.
+            if any(old.get(k) != data.get(k) for k in ("kind", *VA_IDENTITY)):
+                raise ValueError("VA case identity fields are immutable")
+        else:
+            require_readable(workspace, data["kind"])
+            check_unique(workspace, data, exclude=path)
         return _replace_with_backup(workspace, path, yaml_bytes(data), fingerprint)
 
 
 def restore_backup(workspace: Path, backup_id: str) -> Path:
+    require_workspace(workspace)
     workspace = workspace.resolve()
     if len(backup_id) != 32 or any(c not in "0123456789abcdef" for c in backup_id):
         raise ValueError("invalid backup id")
@@ -284,11 +392,16 @@ def restore_backup(workspace: Path, backup_id: str) -> Path:
         content = contained(workspace, backup / "before.bin").read_bytes()
         if digest(content) != manifest["before"]:
             raise ValueError("backup hash mismatch")
-        if digest(path.read_bytes()) != manifest["after"]:
+        current = path.read_bytes()
+        if digest(current) != manifest["after"]:
             raise ValueError("current version differs from this write; recovery aborted")
         restored = decode_yaml(content)
         validate_data(restored)
-        check_unique(workspace, restored, exclude=path)
+        old = decode_yaml(current)
+        identity = ("id", "kind", *VA_IDENTITY)
+        if restored["kind"] != "va_case" or any(old.get(k) != restored.get(k) for k in identity):
+            require_readable(workspace, restored["kind"])
+            check_unique(workspace, restored, exclude=path)
         _replace_with_backup(workspace, path, content, manifest["after"])
         return path
 
@@ -353,8 +466,8 @@ def validate_workspace(workspace: Path) -> list[str]:
                 record, PublicCase
             ):
                 errors.append(f"{path}: cases/public accepts public_case records only")
-        except (ValueError, ValidationError, yaml.YAMLError, OSError) as exc:
-            errors.append(f"{path}: {exc}")
+        except RECORD_ERRORS as exc:
+            errors.append(f"{path}: {error_reason(exc)}")
     for record_id, path in seen.items():
         try:
             record = parse_record(path)
@@ -368,6 +481,6 @@ def validate_workspace(workspace: Path) -> list[str]:
             for reference in references:
                 if reference != record_id and reference not in seen:
                     errors.append(f"{path}: unresolved reference {reference}")
-        except (ValueError, ValidationError, yaml.YAMLError, OSError):
+        except RECORD_ERRORS:
             continue
     return errors

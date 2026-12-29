@@ -19,9 +19,10 @@ It supports both your own research reports and case studies of published vulnera
 
 The project currently supports:
 
-- Registering existing reports and assigning local VA case IDs
-- Recording CWE classifications, CVSS ratings and CVE/GHSA identifiers with their sources
-- Reading primary reports and registered translations in the terminal
+- Drafting an intake from an existing report, registering it and assigning a local VA case ID
+- Recording CWE classifications, CVSS 2.0–4.0 ratings and CVE/GHSA identifiers with their sources
+- Listing cases with status and rating, filtered by project, status or keyword
+- Reading primary reports, registered translations and other text materials in the terminal
 - Checking original materials against their recorded SHA-256 hashes
 - Generating case cards, material indexes and timeline snapshots
 - Keeping handwritten learning notes alongside each case
@@ -37,7 +38,7 @@ Registration does not submit a report to a vendor or assign a CVE.
 Existing report and supporting materials
 │
 ▼
-Reviewed intake JSON
+va init drafts the intake JSON → You review it
 │
 ▼
 Preview → Confirm registration
@@ -76,18 +77,27 @@ Private case archives should live outside the public code repository.
 
 ### Install
 
-VulnArc requires **Python 3.12+**. Follow the [installation guide](docs/installation.md) to build and install the CLI.
+VulnArc requires **Python 3.12+** on **macOS or Linux**. Windows is not supported: file locking uses `fcntl`.
+With [uv](https://docs.astral.sh/uv/), one line installs the CLI:
 
 ```bash
-vulnarc --help
+uv tool install git+https://github.com/L1ngSh1/VulnArc
+vulnarc --version
 ```
+
+See the [installation guide](docs/installation.md) for a build with locked dependencies.
 
 ### Register a report
 
-For a first run, use the [complete example](docs/va-intake-example.md): it creates a fictional report and a working intake JSON.
-For your own materials, review the intake before registering it.
+For a first run, use the [complete example](docs/va-intake-example.md): it walks through the whole flow with a fictional report.
+For your own materials, draft the intake from the report. Paths, hashes and the title are filled in:
 
-Replace the paths below with your private workspace and intake file. Preview first:
+```bash
+vulnarc va init /absolute/path/to/report.md --output /absolute/path/to/intake.json
+```
+
+Open the intake, review the suggestions and add category, summary, CWE and ratings.
+Then use your private workspace and preview first:
 
 ```bash
 WS="/absolute/path/to/VulnArc-Research"
@@ -108,6 +118,7 @@ Use the ID from the receipt; `VA-2026-0001` is an example.
 
 ```bash
 vulnarc va list --workspace "$WS"
+vulnarc va list --project example --keyword CWE-79 --workspace "$WS"
 vulnarc va show VA-2026-0001 --workspace "$WS"
 vulnarc va read VA-2026-0001 --workspace "$WS"
 vulnarc va read VA-2026-0001 --report translation --workspace "$WS"
@@ -115,6 +126,7 @@ vulnarc va read VA-2026-0001 --report translation --workspace "$WS"
 
 Terminal output formats headings, paragraphs, tables and code blocks.
 Use `--raw` for plain-text reading; translation requires a registered translation file.
+`va read ID --material N` opens other registered text, such as a PoC or receipt; `va materials` shows the numbers.
 
 To locate and check the supporting materials:
 
@@ -124,7 +136,8 @@ vulnarc va check --workspace "$WS"
 ```
 
 `show` displays an overview; `read` verifies the selected report; `materials` checks each listed original.
-Moving or changing an original file requires updating the archive's references through a reviewed maintenance process.
+After editing an original, run `vulnarc va update VA-2026-0001`; after moving files, run `vulnarc va relink OLD NEW`.
+Both preview by default and write only with `--apply`. `va update` also records status changes, external numbers and new materials.
 See the [VA guide](docs/va-quickstart.md) for details.
 
 ---
@@ -135,6 +148,9 @@ See the [VA guide](docs/va-quickstart.md) for details.
 VulnArc/
 ├── src/vulnarc/      # CLI and application logic
 │   ├── va.py        # Case registration and VA commands
+│   ├── intake.py    # Intake drafts and intake reading
+│   ├── messages.py  # Readable field errors
+│   ├── maintain.py  # Updates and relinking of registered cases
 │   ├── reading.py   # Report selection and verified text reading
 │   ├── display.py   # Terminal report layout
 │   ├── materials.py # Shared material verification
@@ -160,7 +176,7 @@ The next interface under consideration is a **keyboard-driven terminal workbench
 a case list beside a reading pane, with views for the overview, report, translation and materials.
 
 The workbench is currently a [design proposal](docs/workbench-design.md), not a shipped feature.
-Search, interactive intake and VA update commands remain future work.
+Full-text search of reports and interactive intake remain future work.
 
 ---
 

@@ -5,11 +5,12 @@ from pathlib import Path
 from typing import Any
 
 from .models import Experiment, Finding, Hypothesis, PublicCase, Report, Status
-from .storage import metadata_files, parse_record
+from .storage import load_records
 
 
 def calculate(workspace: Path) -> dict[str, Any]:
-    records = [parse_record(path) for path in metadata_files(workspace)]
+    """Counts of every valid record; "unreadable" names the files that are not counted."""
+    records, unreadable = load_records(workspace)
     counts = Counter(type(r).__name__ for r in records)
     statuses = Counter(r.status.value for r in records if isinstance(r, (Hypothesis, Finding)))
     origins = Counter(r.origin.value for r in records if isinstance(r, (Hypothesis, Finding)))
@@ -38,6 +39,7 @@ def calculate(workspace: Path) -> dict[str, Any]:
         "public_cases": counts["PublicCase"],
         "cve_ghsa": identifiers,
         "origins": dict(origins),
+        "unreadable": unreadable,
     }
     rates = {}
     for origin, values in decisions.items():

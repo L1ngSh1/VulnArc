@@ -7,18 +7,26 @@ from typing import Annotated
 
 import typer
 
-from . import inventory_import  # noqa: F401 - registers the one-off import command
+from . import (
+    __version__,
+    inventory_import,  # noqa: F401 - registers the one-off import command
+)
 from .history import append_change
 from .lifecycle import require_transition
 from .models import Experiment, Origin, Status
+from .reading import visible_text
 from .reports import report_app
 from .statistics import calculate, experiment_table
 from .storage import (
+    RECORD_ERRORS,
     create_record,
+    error_reason,
     find_record,
+    load_records,
     metadata_files,
     parse_record,
     read_for_update,
+    require_workspace,
     restore_backup,
     update_record,
     validate_workspace,
@@ -34,6 +42,38 @@ app.add_typer(va_app, name="va")
 Workspace = Annotated[
     Path, typer.Option("--workspace", "-w", help="External/public workspace path")
 ]
+
+
+def print_version(requested: bool) -> None:
+    if requested:
+        typer.echo(f"vulnarc {__version__}")
+        raise typer.Exit()
+
+
+@app.callback()
+def main(
+    version: Annotated[
+        bool,
+        typer.Option("--version", callback=print_version, is_eager=True, help="Show the version."),
+    ] = False,
+) -> None:
+    pass
+
+
+def stop(problems: list[str]) -> None:
+    """Damaged files and failed checks: named on stderr, with exit status 1."""
+    for problem in problems:
+        typer.echo(f"ERROR {visible_text(problem)}", err=True)
+    if problems:
+        raise typer.Exit(1)
+
+
+def parse_origin(text: str) -> Origin:
+    try:
+        return Origin(text.strip().lower())
+    except ValueError as exc:
+        choices = ", ".join(origin.value for origin in Origin)
+        raise typer.BadParameter(f"{text!r} is not one of: {choices}") from exc
 
 
 def now() -> str:
@@ -70,7 +110,8 @@ def new_hypothesis(
 ) -> None:
     target = target or typer.prompt("Target")
     title = title or typer.prompt("Title")
-    origin = origin or Origin(typer.prompt("Origin", default="human").lower())
+    # An unknown answer is explained and asked again.
+    origin = origin or typer.prompt("Origin", default="human", value_proc=parse_origin)
     security_boundary = security_boundary or typer.prompt("Security boundary")
     data = {
         "kind": "hypothesis",
@@ -156,19 +197,23 @@ def new_case(
 
 @app.command("validate")
 def validate(workspace: Workspace) -> None:
-    errors = validate_workspace(workspace)
-    if errors:
-        for error in errors:
-            typer.echo(f"ERROR {error}", err=True)
-        raise typer.Exit(1)
+    try:
+        require_workspace(workspace)
+    except ValueError as exc:
+        stop([str(exc)])
+    stop(validate_workspace(workspace))
     typer.echo(f"Valid: {len(metadata_files(workspace))} record(s)")
 
 
 @app.command("list")
 def list_records(workspace: Workspace) -> None:
-    for path in metadata_files(workspace):
-        record = parse_record(path)
+    try:
+        records, unreadable = load_records(workspace)
+    except ValueError as exc:
+        stop([str(exc)])
+    for record in records:
         typer.echo(f"{record.id:<24} {record.kind:<12} {getattr(record, 'status', '—')}")
+    stop(unreadable)
 
 
 @app.command("status")
@@ -201,7 +246,10 @@ def status(record_id: str, new_status: Status, workspace: Workspace) -> None:
 
 @app.command("stats")
 def stats(workspace: Workspace) -> None:
-    data = calculate(workspace)
+    try:
+        data = calculate(workspace)
+    except ValueError as exc:
+        stop([str(exc)])
     labels = {
         "targets": "Targets",
         "hypotheses": "Hypotheses",
@@ -223,12 +271,16 @@ def stats(workspace: Workspace) -> None:
         validation = rates["validation_rate"]
         rejection = rates["rejection_rate"]
         typer.echo(f"{origin} validation rate: {validation:.1%}; rejection rate: {rejection:.1%}")
+    stop(data["unreadable"])
 
 
 @app.command("compare")
 def compare(record_id: str, workspace: Workspace) -> None:
-    path, _ = find_record(workspace, record_id)
-    record = parse_record(path)
+    try:
+        path, _ = find_record(workspace, record_id)
+        record = parse_record(path)
+    except RECORD_ERRORS as exc:
+        stop([error_reason(exc)])
     if not isinstance(record, Experiment):
         raise typer.BadParameter(f"{record_id} is not an experiment")
     typer.echo(experiment_table(record))

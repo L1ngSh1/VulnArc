@@ -7,3 +7,6 @@ __pycache__/
 .venv-release/
 build/
 dist/
+*.intake.json
+cases/private/
+.vulnarc/

@@ -231,15 +231,20 @@ class CaseMaterial(MaterialRef):
 
 
 class RecordedRating(BaseModel):
-    version: Literal["3.1", "4.0"]
+    version: Literal["2.0", "3.0", "3.1", "4.0"]
     score: Annotated[float, Field(ge=0, le=10)]
     vector: str
-    attribution: Literal["reporter", "reporter_alternative", "vendor"]
+    attribution: Literal["reporter", "reporter_alternative", "vendor", "nvd", "cna"]
     source: Evidence
 
     @model_validator(mode="after")
     def version_matches_vector(self):
-        if not self.vector.startswith(f"CVSS:{self.version}/"):
+        if self.version == "2.0":
+            # CVSS 2.0 has no prefix; its Au metric exists in no later version.
+            matches = self.vector.startswith("AV:") and "/Au:" in self.vector
+        else:
+            matches = self.vector.startswith(f"CVSS:{self.version}/")
+        if not matches:
             raise ValueError("CVSS vector/version mismatch")
         return self
 
